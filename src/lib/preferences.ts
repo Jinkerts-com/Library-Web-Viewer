@@ -12,6 +12,10 @@ interface ReadableStorage { getItem(key: string): string | null }
 
 const LAYOUTS: readonly string[] = ['masonry', 'justified', 'grid'];
 
+export function clampZoom(value: number): number {
+    return Math.min(350, Math.max(50, value));
+}
+
 function safeGet(storage: ReadableStorage | null | undefined, key: string): string | null {
     try {
         return storage ? storage.getItem(key) : null;
@@ -27,7 +31,7 @@ export function readSavedPreferences(storage: ReadableStorage | null | undefined
 
     const zoomRaw = safeGet(storage, 'library_zoom');
     const zoomNum = zoomRaw ? parseFloat(zoomRaw) : NaN;
-    const zoom = Number.isFinite(zoomNum) ? zoomNum : null;
+    const zoom = Number.isFinite(zoomNum) ? clampZoom(zoomNum) : null;
 
     let recentColors: string[] | null = null;
     const colorsRaw = safeGet(storage, 'library_recent_colors');

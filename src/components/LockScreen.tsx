@@ -1,40 +1,54 @@
 import React, { useState } from 'react';
-import { useStore } from '@nanostores/react';
-import { foldersStore, markFoldersUnlocked } from '../stores/libraryStore';
-import { findProtectedFolder } from '../lib/folderPaths';
+import { markFoldersUnlocked, type Folder } from '../stores/libraryStore';
 
-export default function LockScreen({ folderId }: { folderId: string }) {
-    const folders = useStore(foldersStore);
+export default function LockScreen({ protectedFolder }: { protectedFolder: Folder | null }) {
     const [password, setPassword] = useState('');
-    const [error, setError] = useState(false);
+    const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
 
-    // The password lives on the nearest self-or-ancestor folder that has one;
-    // locks cascade down from it
-    const protectedFolder = findProtectedFolder(folders, folderId) ?? undefined;
     const hint = protectedFolder?.passwordTips;
+
+    const request = React.useRef<AbortController | null>(null);
+    React.useLayoutEffect(() => () => {
+        request.current?.abort();
+        request.current = null;
+    }, [protectedFolder?.id]);
 
     const submit = async () => {
         if (!protectedFolder || !password || busy) return;
+        const controller = new AbortController();
+        request.current = controller;
+        const { signal } = controller;
         setBusy(true);
-        setError(false);
+        setError('');
         try {
             const res = await fetch('/api/unlock', {
                 method: 'POST',
+                signal,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ folderId: protectedFolder.id, password })
             });
-            const data = await res.json();
-            if (res.ok && data.success) {
-                markFoldersUnlocked(data.unlockedIds || [protectedFolder.id]);
-            } else {
-                setError(true);
+            if (signal.aborted) return;
+            if (res.status === 401 || res.status === 403) {
+                setError('Incorrect password. Try again.');
                 setPassword('');
+            } else if (res.status === 429) {
+                setError('Too many attempts. Wait a moment and try again.');
+            } else if (!res.ok) {
+                setError('Unable to unlock this folder. Try again later.');
+            } else {
+                const data = await res.json();
+                if (signal.aborted) return;
+                if (data.success) markFoldersUnlocked(data.unlockedIds || [protectedFolder.id]);
+                else setError('Unable to unlock this folder. Try again later.');
             }
-        } catch (e) {
-            setError(true);
+        } catch {
+            if (!signal.aborted) setError('Unable to unlock this folder. Check your connection and try again.');
         } finally {
-            setBusy(false);
+            if (!signal.aborted) {
+                request.current = null;
+                setBusy(false);
+            }
         }
     };
 
@@ -45,18 +59,26 @@ export default function LockScreen({ folderId }: { folderId: string }) {
             </svg>
             <h3 className="text-xl font-bold text-zinc-800 dark:text-zinc-100 mb-2">Unlock to view Contents</h3>
             {hint && <p className="text-sm text-zinc-500 mb-5">Hint: {hint}</p>}
-            <input
-                type="password"
-                placeholder="Enter Password"
-                aria-label="Folder password"
-                autoFocus
-                value={password}
-                disabled={busy}
-                onChange={(e) => { setPassword(e.target.value); setError(false); }}
-                onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
-                className={`w-64 px-4 py-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 border focus:outline-none focus:ring-2 transition-colors ${error ? 'border-red-500 focus:ring-red-500' : 'border-zinc-300 dark:border-zinc-700 focus:ring-blue-500'}`}
-            />
-            {error && <p className="text-sm text-red-500 mt-3">Incorrect password. Try again.</p>}
+            <form className="w-full max-w-64 flex flex-col gap-3" onSubmit={event => {
+                event.preventDefault();
+                void submit();
+            }}>
+                <input
+                    type="password"
+                    placeholder="Enter Password"
+                    aria-label="Folder password"
+                    autoFocus
+                    value={password}
+                    disabled={busy}
+                    onChange={(e) => { setPassword(e.target.value); setError(''); }}
+                    className={`w-full px-4 py-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 border focus:outline-none focus:ring-2 transition-colors ${error ? 'border-red-500 focus:ring-red-500' : 'border-zinc-300 dark:border-zinc-700 focus:ring-blue-500'}`}
+                />
+                <button type="submit" disabled={busy || !password || !protectedFolder}
+                    className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 disabled:opacity-50">
+                    {busy ? 'Unlocking…' : 'Unlock'}
+                </button>
+                {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+            </form>
         </div>
     );
 }

@@ -9,7 +9,7 @@ import {
     unlockedFoldersStore,
     markFoldersLocked,
     filtersStore,
-    setFolderId, // Fixed name
+    setFolderId,
     clearFilters, // Used for "All"
     type Folder,
     sidebarOpenStore,

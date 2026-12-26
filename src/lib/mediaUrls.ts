@@ -23,11 +23,11 @@ export function withMediaEpoch(url: string, epoch: string = MEDIA_CACHE_EPOCH): 
 }
 
 export function thumbnailUrl(id: string, epoch?: string): string {
-    return withMediaEpoch(`/api/thumbnail/${id}`, epoch);
+    return withMediaEpoch(`/api/thumbnail/${encodeURIComponent(id)}`, epoch);
 }
 
 export function previewUrl(id: string, epoch?: string): string {
-    return withMediaEpoch(`/api/preview/${id}`, epoch);
+    return withMediaEpoch(`/api/preview/${encodeURIComponent(id)}`, epoch);
 }
 
 /**

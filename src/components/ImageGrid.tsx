@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Masonry from 'react-masonry-css';
 import Modal from './Modal';
 import { useStore } from '@nanostores/react';
-import { filtersStore, layoutStore, zoomLevelStore, lockedFoldersStore, unlockedFoldersStore, relevantTagsStore, relevantTagCountsStore, libraryReadyStore, gridRevisionStore, fetchMetadata, shapeCountsStore, typeCountsStore } from '../stores/libraryStore';
+import { findProtectedFolder } from '../lib/folderPaths';
+import { foldersStore, filtersStore, layoutStore, zoomLevelStore, lockedFoldersStore, unlockedFoldersStore, relevantTagsStore, relevantTagCountsStore, libraryReadyStore, gridRevisionStore, fetchMetadata, shapeCountsStore, typeCountsStore } from '../stores/libraryStore';
 import { GridRequestController, facetContextKeys, resolveSelection } from '../lib/gridRequests';
 import type { GridState } from '../lib/gridRequests';
 import { ModalNavigation } from '../lib/modalNavigation';
@@ -30,12 +31,13 @@ interface ImageGridProps {
 export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps) {
     const filters = useStore(filtersStore);
     const layout = useStore(layoutStore);
-    const rawZoom = useStore(zoomLevelStore);
-    const zoom = Math.max(rawZoom || 200, 50);
+    const zoom = useStore(zoomLevelStore);
+    const folders = useStore(foldersStore);
     const lockedFolders = useStore(lockedFoldersStore);
     const unlockedFolders = useStore(unlockedFoldersStore);
     const isLockedView = !!filters.folderId && lockedFolders.has(filters.folderId) && !unlockedFolders.has(filters.folderId);
 
+    const protectedFolder = isLockedView ? findProtectedFolder(folders, filters.folderId) : null;
     const libraryReady = useStore(libraryReadyStore);
 
     // Request ownership, pagination and errors live in GridRequestController;
@@ -317,7 +319,7 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
     return (
         <div ref={containerRef} className="w-full min-h-screen p-4">
             {isLockedView ? (
-                <LockScreen folderId={filters.folderId!} />
+                <LockScreen key={protectedFolder?.id ?? filters.folderId} protectedFolder={protectedFolder} />
             ) : items.length === 0 && gridError ? (
                 <div className="w-full h-[60vh] flex flex-col items-center justify-center text-zinc-500" role="alert">
                     <h3 className="text-xl font-medium text-zinc-700 dark:text-zinc-300 mb-1">Couldn't load images</h3>
@@ -343,7 +345,7 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
             ) : layout === 'grid' ? (
                 <div
                     className="grid gap-4"
-                    style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${zoom}px, 1fr))` }}
+                    style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${zoom}px), 1fr))` }}
                 >
                     {items.map((item, i) => renderItem(item, i))}
                 </div>

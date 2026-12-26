@@ -1,6 +1,6 @@
 import { atom, map } from 'nanostores';
 import { DEFAULT_THEME, THEME_STORAGE_KEY, type Theme } from '../lib/theme';
-import { getBrowserStorage, readSavedPreferences } from '../lib/preferences';
+import { clampZoom, getBrowserStorage, readSavedPreferences } from '../lib/preferences';
 import { ScanClient, type ScanUiState } from '../lib/scanClient';
 import { DEFAULT_CUSTOM_RATIO, cycleInclude, toggleExclude, type CustomRatio, type ShapeKey } from '../lib/itemFacets';
 
@@ -98,6 +98,8 @@ export const typeCountsStore = atom<Record<string, number> | null>(null);
 export const setSidebarOpen = (open: boolean) => sidebarOpenStore.set(open);
 export const toggleSidebar = () => sidebarOpenStore.set(!sidebarOpenStore.get());
 export const setZoom = (zoom: number) => {
+    if (!Number.isFinite(zoom)) return;
+    zoom = clampZoom(zoom);
     zoomLevelStore.set(zoom);
     try { localStorage.setItem('library_zoom', zoom.toString()); } catch { /* storage blocked: session-only */ }
 };
@@ -114,10 +116,14 @@ export const toggleTheme = () => {
 
 
 // Actions
+let metadataGeneration = 0;
 export async function fetchMetadata() {
+    const generation = ++metadataGeneration;
     try {
         const res = await fetch('/api/meta');
+        if (!res.ok) return;
         const data = await res.json();
+        if (generation !== metadataGeneration) return;
         if (typeof data.ready === 'boolean' && data.ready !== libraryReadyStore.get()) {
             libraryReadyStore.set(data.ready);
         }
@@ -177,7 +183,7 @@ export function setSearch(search: string) {
 }
 
 export function setFolderId(folderId: string | null) {
-    filtersStore.setKey('folderId', folderId);
+    filtersStore.set({ ...filtersStore.get(), folderId, specialFilter: null });
 }
 
 export function setSortBy(sortBy: SortBy) {
@@ -294,12 +300,14 @@ export function addRecentColor(hex: string) {
 }
 
 export function markFoldersUnlocked(ids: string[]) {
+    ++metadataGeneration;
     const next = new Set(unlockedFoldersStore.get());
     ids.forEach(id => next.add(id));
     unlockedFoldersStore.set(next);
 }
 
 export function markFoldersLocked(ids: string[]) {
+    ++metadataGeneration;
     const next = new Set(unlockedFoldersStore.get());
     ids.forEach(id => next.delete(id));
     unlockedFoldersStore.set(next);

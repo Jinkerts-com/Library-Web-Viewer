@@ -16,6 +16,9 @@ export async function GET() {
         ...status,
         totalItems: count
     }), {
-        headers: { "Content-Type": "application/json" }
+        headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+        }
     });
 }

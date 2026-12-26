@@ -48,7 +48,9 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
     }, [item?.id]);
 
     // --- Bottom Sheet Swipe Handlers (Mobile) ---
-    const panelRef = useRef<HTMLDivElement>(null);
+    const setPanelRef = React.useCallback((panel: HTMLDivElement | null) => {
+        if (panel) panel.inert = !infoOpen;
+    }, [infoOpen]);
     const [sheetOffset, setSheetOffset] = useState(0);
     const sheetTouchStartY = useRef(0);
     const sheetCurrentY = useRef(0);
@@ -57,8 +59,9 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
         const handleKeyDown = (e: KeyboardEvent) => {
             if (!isOpen) return;
             if (e.key === 'Escape') onClose();
+            if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
             const target = e.target instanceof Element ? e.target : null;
-            if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+            if (target?.closest('input, textarea, select, video, audio, [role="slider"], [contenteditable="true"]')) return;
             if (e.key === 'ArrowRight' && hasNext) onNext();
             if (e.key === 'ArrowLeft' && hasPrev) onPrev();
         };
@@ -89,9 +92,9 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
 
     const handleTrapTab = (e: React.KeyboardEvent) => {
         if (e.key !== 'Tab' || !modalRef.current) return;
-        const focusables = modalRef.current.querySelectorAll<HTMLElement>(
+        const focusables = Array.from(modalRef.current.querySelectorAll<HTMLElement>(
             'button:not([disabled]), [href], input, video, audio, [tabindex]:not([tabindex="-1"])'
-        );
+        )).filter(element => !element.closest('[inert]'));
         if (!focusables.length) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
@@ -457,7 +460,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
 
             {/* Info Panel */}
             <div
-                ref={panelRef}
+                ref={setPanelRef}
                 className={`
                     absolute bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 p-6 pt-2 shadow-[-5px_0_20px_rgba(0,0,0,0.5)] flex flex-col text-left z-20 overflow-y-auto transition-transform duration-300 pointer-events-auto
                     md:top-0 md:right-0 md:h-full md:w-[300px] md:bottom-auto md:left-auto md:rounded-l-2xl md:translate-y-0
@@ -483,7 +486,13 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                     <h3 className="m-0 break-all font-bold text-xl leading-snug">{item.name}</h3>
                     <button
                         className="p-1.5 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 transition-colors shrink-0"
-                        onClick={() => navigator.clipboard.writeText(item.name)}
+                        onClick={async () => {
+                            try {
+                                if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(item.name);
+                            } catch {
+                                // Clipboard permission may be denied.
+                            }
+                        }}
                         title="Copy Name"
                         aria-label="Copy name"
                     >
