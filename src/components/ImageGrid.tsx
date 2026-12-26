@@ -3,7 +3,8 @@ import Masonry from 'react-masonry-css';
 import Modal from './Modal';
 import { useStore } from '@nanostores/react';
 import { findProtectedFolder } from '../lib/folderPaths';
-import { foldersStore, filtersStore, layoutStore, zoomLevelStore, lockedFoldersStore, unlockedFoldersStore, relevantTagsStore, relevantTagCountsStore, libraryReadyStore, gridRevisionStore, fetchMetadata, shapeCountsStore, typeCountsStore } from '../stores/libraryStore';
+import { foldersStore, filtersStore, layoutStore, zoomLevelStore, lockedFoldersStore, unlockedFoldersStore, relevantTagsStore, relevantTagCountsStore, libraryReadyStore, gridRevisionStore, fetchMetadata, shapeCountsStore, typeCountsStore, type FilterState } from '../stores/libraryStore';
+import { parseUrlState, serializeUrlState, type UrlViewState } from '../lib/urlState';
 import { GridRequestController, facetContextKeys, resolveSelection } from '../lib/gridRequests';
 import type { GridState } from '../lib/gridRequests';
 import { ModalNavigation } from '../lib/modalNavigation';
@@ -23,6 +24,99 @@ type Item = LibraryItem;
 const INITIAL_GRID_STATE: GridState<Item> = {
     items: [], loading: false, error: null, hasMore: true, page: 1, totalItems: null, generation: 0, enabled: true,
 };
+
+const sameStringList = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && a.every((value, index) => value === b[index]);
+
+function sameFilters(a: FilterState, b: FilterState): boolean {
+    return a.search === b.search
+        && a.folderId === b.folderId
+        && a.specialFilter === b.specialFilter
+        && a.star === b.star
+        && a.color === b.color
+        && a.colorAccuracy === b.colorAccuracy
+        && a.tagRule === b.tagRule
+        && a.sortBy === b.sortBy
+        && a.sortOrder === b.sortOrder
+        && a.recursive === b.recursive
+        && (a.randomSeed ?? null) === (b.randomSeed ?? null)
+        && sameStringList(a.includedTags, b.includedTags)
+        && sameStringList(a.excludedTags, b.excludedTags)
+        && sameStringList(a.includedShapes, b.includedShapes)
+        && sameStringList(a.excludedShapes, b.excludedShapes)
+        && sameStringList(a.includedTypes, b.includedTypes)
+        && sameStringList(a.excludedTypes, b.excludedTypes)
+        && a.customRatio.width === b.customRatio.width
+        && a.customRatio.height === b.customRatio.height;
+}
+
+function filtersFromUrl(
+    parsed: Partial<UrlViewState>,
+    base: Required<FilterState>,
+    resetMissing: boolean,
+): Required<FilterState> {
+    const fallback: Required<FilterState> = resetMissing
+        ? {
+            ...base,
+            search: '',
+            folderId: null,
+            includedTags: [],
+            excludedTags: [],
+            tagRule: 'all',
+            star: null,
+            color: null,
+            colorAccuracy: 60,
+            sortBy: 'modificationTime',
+            sortOrder: 'desc',
+            specialFilter: null,
+            randomSeed: null,
+            includedShapes: [],
+            excludedShapes: [],
+            includedTypes: [],
+            excludedTypes: [],
+        }
+        : base;
+    return {
+        ...fallback,
+        ...(parsed.folderId !== undefined ? { folderId: parsed.folderId } : {}),
+        ...(parsed.specialFilter !== undefined ? { specialFilter: parsed.specialFilter } : {}),
+        ...(parsed.search !== undefined ? { search: parsed.search } : {}),
+        ...(parsed.includedTags !== undefined ? { includedTags: [...parsed.includedTags] } : {}),
+        ...(parsed.excludedTags !== undefined ? { excludedTags: [...parsed.excludedTags] } : {}),
+        ...(parsed.tagRule !== undefined ? { tagRule: parsed.tagRule } : {}),
+        ...(parsed.color !== undefined ? { color: parsed.color } : {}),
+        ...(parsed.colorAccuracy !== undefined ? { colorAccuracy: parsed.colorAccuracy } : {}),
+        ...(parsed.shapes !== undefined ? { includedShapes: [...parsed.shapes] } : {}),
+        ...(parsed.excludedShapes !== undefined ? { excludedShapes: [...parsed.excludedShapes] } : {}),
+        ...(parsed.types !== undefined ? { includedTypes: [...parsed.types] } : {}),
+        ...(parsed.excludedTypes !== undefined ? { excludedTypes: [...parsed.excludedTypes] } : {}),
+        // Exact ratings accepted by the URL/API are stored as-is by the filter state.
+        ...(parsed.star !== undefined ? { star: parsed.star as FilterState['star'] } : {}),
+        ...(parsed.sortBy !== undefined ? { sortBy: parsed.sortBy } : {}),
+        ...(parsed.sortOrder !== undefined ? { sortOrder: parsed.sortOrder } : {}),
+    };
+}
+
+function toUrlViewState(filters: FilterState, itemId: string | null): UrlViewState {
+    return {
+        folderId: filters.folderId,
+        specialFilter: filters.specialFilter,
+        search: filters.search,
+        includedTags: filters.includedTags,
+        excludedTags: filters.excludedTags,
+        tagRule: filters.tagRule,
+        color: filters.color,
+        colorAccuracy: filters.colorAccuracy,
+        shapes: filters.includedShapes,
+        excludedShapes: filters.excludedShapes,
+        types: filters.includedTypes,
+        excludedTypes: filters.excludedTypes,
+        star: filters.star,
+        sortBy: filters.sortBy,
+        sortOrder: filters.sortOrder,
+        itemId,
+    };
+}
 
 // The negative left margin cancels the first column's padding (pl-4).
 export function masonryColumns(width: number, zoom: number, gap = 16): number {
@@ -45,6 +139,9 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
 
     const protectedFolder = isLockedView ? findProtectedFolder(folders, filters.folderId) : null;
     const libraryReady = useStore(libraryReadyStore);
+    const contextKey = `${[...unlockedFolders].sort().join(',')}|${String(libraryReady)}|${isLockedView}`;
+    const contextKeyRef = useRef(contextKey);
+    contextKeyRef.current = contextKey;
 
     // Request ownership, pagination and errors live in GridRequestController;
     // this component only mirrors its state.
@@ -73,6 +170,45 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
         });
     }
     const nav = navRef.current;
+
+    // URL state restoration is coordinated across the filter-context effect: a
+    // shared link's itemId must survive the filter change that loads its view.
+    const pendingUrlSelectionRef = useRef<{ filters: Required<FilterState>; itemId: string | null; contextKey: string } | null>(null);
+    const initializedUrlRef = useRef(false);
+    const [urlReady, setUrlReady] = useState(false);
+
+    const applyUrlState = useCallback((search: string, resetMissing: boolean) => {
+        const parsed = parseUrlState(search);
+        const current = filtersStore.get();
+        const next = filtersFromUrl(parsed, current, resetMissing);
+        const changed = !sameFilters(current, next);
+        const hasParsedFilters = Object.keys(parsed).some(key => key !== 'itemId');
+        const itemId = parsed.itemId ?? null;
+        if (changed || hasParsedFilters) {
+            pendingUrlSelectionRef.current = { filters: next, itemId, contextKey: contextKeyRef.current };
+            filtersStore.set(next);
+        }
+        selectedIdRef.current = itemId;
+        setSelectedItemId(itemId);
+    }, []);
+
+    useEffect(() => {
+        if (initializedUrlRef.current) return;
+        initializedUrlRef.current = true;
+        if (typeof window !== 'undefined') {
+            applyUrlState(window.location.search, false);
+        }
+        setUrlReady(true);
+    }, [applyUrlState]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const handlePopState = () => {
+            applyUrlState(window.location.search, true);
+        };
+        window.addEventListener('popstate', handlePopState);
+        return () => window.removeEventListener('popstate', handlePopState);
+    }, [applyUrlState]);
 
     // Measured content width, shared by masonry and justified rows
     const containerRef = useRef<HTMLDivElement>(null);
@@ -106,7 +242,6 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
     // (abort + invalidate), so a departing instance can never publish state or
     // contextual tags, on unmount, context change, or Strict Mode replay.
     useEffect(() => {
-        setSelectedItemId(null);
         nav.cancel();
         // Facet counts belong to a context; drop them as soon as their own
         // context changes so previous-context counts are never shown. Toggling
@@ -142,6 +277,37 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
             if (controllerRef.current === controller) controllerRef.current = null;
         };
     }, [filters, unlockedFolders, libraryReady, isLockedView]);
+
+    // Context changes normally close the modal, except when they came from a
+    // URL restore/popstate that explicitly selects an item in the new view.
+    const prevContextRef = useRef({ filters, contextKey });
+    useEffect(() => {
+        const prev = prevContextRef.current;
+        const changed = prev.filters !== filters || prev.contextKey !== contextKey;
+        prevContextRef.current = { filters, contextKey };
+        if (!changed) return;
+        const pending = pendingUrlSelectionRef.current;
+        if (pending && pending.contextKey === contextKey && sameFilters(filters, pending.filters)) {
+            pendingUrlSelectionRef.current = null;
+            selectedIdRef.current = pending.itemId;
+            setSelectedItemId(pending.itemId);
+            return;
+        }
+        pendingUrlSelectionRef.current = null;
+        selectedIdRef.current = null;
+        setSelectedItemId(null);
+    }, [filters, contextKey]);
+
+    // Mirror filter + modal selection state into the query string. The initial
+    // render waits for URL restoration so it can never overwrite a shared link.
+    useEffect(() => {
+        if (!urlReady || typeof window === 'undefined') return;
+        const query = serializeUrlState(toUrlViewState(filters, selectedIdRef.current));
+        const nextSearch = query ? `?${query}` : '';
+        if (window.location.search === nextSearch) return;
+        const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+        window.history.replaceState(null, '', nextUrl);
+    }, [filters, selectedItemId, urlReady]);
 
     // Any selection change (close, another item) cancels a pending intent
     useEffect(() => {

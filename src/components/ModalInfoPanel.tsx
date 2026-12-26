@@ -3,15 +3,22 @@ import { useStore } from '@nanostores/react';
 import { filtersStore, tagsGroupsStore } from '../stores/libraryStore';
 import { eagleColor } from '../lib/eagleColors';
 import { dateAdded, formatDuration, formatTimestamp, ratingStars, MAX_RATING, type LibraryItem } from '../lib/itemTypes';
+import type { Palette } from '../lib/itemSerialization';
 
 interface ModalInfoPanelProps {
     item: LibraryItem;
     infoOpen: boolean;
     onDismiss: () => void;
     onClose: () => void;
+    onSelectColor: (hex: string) => void;
 }
 
-export default function ModalInfoPanel({ item, infoOpen, onDismiss, onClose }: ModalInfoPanelProps) {
+const rgbToHex = ([r, g, b]: [number, number, number]): string =>
+    '#' + [r, g, b]
+        .map(value => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0'))
+        .join('');
+
+export default function ModalInfoPanel({ item, infoOpen, onDismiss, onClose, onSelectColor }: ModalInfoPanelProps) {
     const [copyFeedback, setCopyFeedback] = useState('');
     useEffect(() => {
         if (!copyFeedback) return;
@@ -19,6 +26,15 @@ export default function ModalInfoPanel({ item, infoOpen, onDismiss, onClose }: M
         return () => clearTimeout(timer);
     }, [copyFeedback]);
     const tagsGroups = useStore(tagsGroupsStore);
+    const rawPalettes = (item as LibraryItem & { palettes?: unknown }).palettes;
+    const palettes: Palette[] = Array.isArray(rawPalettes)
+        ? rawPalettes.filter((entry): entry is Palette =>
+            !!entry && typeof entry === 'object'
+            && Array.isArray((entry as Palette).color)
+            && (entry as Palette).color.length === 3
+            && (entry as Palette).color.every(channel => typeof channel === 'number' && Number.isFinite(channel))
+        )
+        : [];
     // --- Bottom Sheet Swipe Handlers (Mobile) ---
     const setPanelRef = React.useCallback((panel: HTMLDivElement | null) => {
         if (panel) panel.inert = !infoOpen;
@@ -186,6 +202,28 @@ export default function ModalInfoPanel({ item, infoOpen, onDismiss, onClose }: M
                         {item.description || <em className="text-zinc-400 not-italic">No description provided.</em>}
                     </div>
                 </div>
+
+                {palettes.length > 0 && (
+                    <div className="text-sm flex flex-col pt-4">
+                        <span className="text-zinc-400 text-xs font-semibold uppercase tracking-wider mb-2">Colors</span>
+                        <div className="flex flex-wrap gap-2">
+                            {palettes.map((palette, index) => {
+                                const hex = rgbToHex(palette.color);
+                                return (
+                                    <button
+                                        key={`${hex}-${index}`}
+                                        type="button"
+                                        title="Filter by this color"
+                                        aria-label={`Filter by color ${hex}`}
+                                        onClick={() => onSelectColor(hex)}
+                                        className="w-8 h-8 rounded-lg border border-black/10 dark:border-white/20 shadow-sm cursor-pointer transition-transform hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                                        style={{ backgroundColor: hex }}
+                                    />
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
 
                 {item.tags && item.tags.length > 0 && (
                     <div className="text-sm flex flex-col pt-4">

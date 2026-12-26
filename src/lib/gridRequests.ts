@@ -100,7 +100,7 @@ export function parseTypeCounts(raw: unknown): Record<string, number> | null {
 export function facetContextKeys(filters: FilterState, scope: string = ''): { shape: string; type: string } {
     const common = [
         filters.search, filters.folderId, filters.specialFilter, filters.recursive, filters.color,
-        filters.colorAccuracy, filters.tagRule, filters.includedTags, filters.excludedTags, scope,
+        filters.star, filters.colorAccuracy, filters.tagRule, filters.includedTags, filters.excludedTags, scope,
     ];
     return {
         shape: JSON.stringify([...common, filters.includedTypes, filters.excludedTypes, filters.customRatio]),
@@ -120,6 +120,7 @@ export function buildItemsUrl(filters: FilterState, page: number, limit: number 
         ...(filters.folderId && { folderId: filters.folderId }),
         ...(filters.specialFilter && { specialFilter: filters.specialFilter }),
         ...(filters.specialFilter === 'random' && filters.randomSeed && { seed: filters.randomSeed }),
+        ...(filters.star && { star: filters.star }),
         ...(filters.color && { color: filters.color }),
         ...(filters.colorAccuracy !== undefined && { colorAccuracy: filters.colorAccuracy.toString() }),
         recursive: filters.recursive ? 'true' : 'false',

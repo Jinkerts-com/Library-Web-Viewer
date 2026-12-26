@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from '@nanostores/react';
+import StatsModal from './StatsModal';
 import { useIsMobile } from './FacetFilterPopover';
 import { eagleColor } from '../lib/eagleColors';
 import { sortFoldersByName } from '../lib/folderPresentation';
@@ -205,6 +206,7 @@ export default function Sidebar() {
     const theme = useStore(themeStore); // Use global theme state
     const isDarkMode = theme === 'dark';
 
+    const [statsOpen, setStatsOpen] = useState(false);
     const metaError = useStore(metaErrorStore);
     React.useEffect(() => {
         if (!mobile || !isOpen) return;
@@ -308,6 +310,13 @@ export default function Sidebar() {
                 {/* Footer / Theme Toggle */}
                 <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex flex-col gap-3 bg-zinc-50 dark:bg-zinc-900/50">
                     <RescanControl />
+                    <button type="button" onClick={() => setStatsOpen(true)} aria-haspopup="dialog"
+                        className="flex items-center gap-2 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:text-blue-500 dark:hover:text-blue-400">
+                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                            <path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8" />
+                        </svg>
+                        Library Stats
+                    </button>
 
                     {/* Recursive Toggle */}
                     <button type="button" aria-pressed={filters.recursive} className="flex items-center gap-2 cursor-pointer" onClick={() => toggleRecursive()}>
@@ -328,6 +337,7 @@ export default function Sidebar() {
                 </div>
             </div>
 
+            {statsOpen && <StatsModal onClose={() => setStatsOpen(false)} />}
             {/* Mobile Overlay */}
             <div
                 className={`fixed inset-0 bg-black/50 z-40 transition-opacity md:hidden ${isOpen ? 'block opacity-100' : 'hidden opacity-0'}`}

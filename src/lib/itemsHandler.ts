@@ -42,7 +42,7 @@ const JSON_HEADERS = {
     "Vary": "Cookie"
 };
 
-const json = (body: unknown, status = 200) =>
+export const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
 
 function safeArray(column: string): string {
@@ -57,6 +57,30 @@ const SAFE_PALETTES = safeArray('items.palettes');
 
 /** Membership is well-formed: NULL/'' (folderless) or a JSON array containing only strings. */
 const MEMBERSHIP_OK = `(items.folders IS NULL OR items.folders = '' OR (${SAFE_FOLDERS} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM json_each(${SAFE_FOLDERS}) WHERE type <> 'text')))`;
+
+/** WHERE fragment (leading AND) hiding locked-folder items; empty when no lock applies. */
+export function lockExclusion(lockedIds: string[]): SqlFragment {
+    if (!lockedIds.length) return { sql: '', params: [] };
+    const placeholders = lockedIds.map(() => '?').join(', ');
+    return {
+        sql: ` AND ${MEMBERSHIP_OK} AND NOT EXISTS (SELECT 1 FROM json_each(${SAFE_FOLDERS}) WHERE value IN (${placeholders}))`,
+        params: [...lockedIds],
+    };
+}
+
+/**
+ * `star` parameter: 'unrated', an exact rating '1'..'5' or a minimum '1+'..'5+'.
+ * An unencoded "+" in a query string decodes to a space, so "4 " means "4+".
+ * Returns null for anything else.
+ */
+function starFilter(raw: string): SqlFragment | null {
+    if (raw === 'unrated') return { sql: 'COALESCE(star, 0) = 0', params: [] };
+    const match = /^([1-5])([+ ])?$/.exec(raw);
+    if (!match) return null;
+    return match[2]
+        ? { sql: 'COALESCE(star, 0) >= ?', params: [Number(match[1])] }
+        : { sql: 'star = ?', params: [Number(match[1])] };
+}
 
 function hashSeedToInt32(seed: string): number {
     // FNV-1a over the seed, folded into a 31-bit positive SQLite integer.
@@ -111,6 +135,10 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
             if (!facetQuery.ok) return json({ error: "Invalid filter parameters" }, 400);
             const facets = facetQuery.value;
 
+            const starParam = url.searchParams.get('star');
+            const starSel = starParam === null ? null : starFilter(starParam);
+            if (starParam !== null && !starSel) return json({ error: "Invalid filter parameters" }, 400);
+
             let whereClause = " WHERE 1=1";
             const params: (string | number)[] = [];
 
@@ -128,12 +156,9 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
             if (!effectiveLockedIds) {
                 return json({ error: "Library is not ready" }, 503);
             }
-            const lockedIds = Array.from(effectiveLockedIds);
-            if (lockedIds.length) {
-                const placeholders = lockedIds.map(() => '?').join(', ');
-                whereClause += ` AND ${MEMBERSHIP_OK} AND NOT EXISTS (SELECT 1 FROM json_each(${SAFE_FOLDERS}) WHERE value IN (${placeholders}))`;
-                params.push(...lockedIds);
-            }
+            const lockSel = lockExclusion(Array.from(effectiveLockedIds));
+            whereClause += lockSel.sql;
+            params.push(...lockSel.params);
 
             // Special Filters Logic
             if (specialFilter === 'uncategorized') {
@@ -235,8 +260,14 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
                 params.push(r, r, g, g, b, b, colorAccuracy * colorAccuracy);
             }
 
+            // Filter by Star rating
+            if (starSel) {
+                whereClause += ` AND ${starSel.sql}`;
+                params.push(...starSel.params);
+            }
+
             // Shape/type facets compose from this protected base (folder/lock/special +
-            // tags + search + color). Items add both dimensions; each facet count
+            // tags + search + color + star). Items add both dimensions; each facet count
             // omits its OWN dimension's includes and excludes but keeps the other.
             const base: SqlFragment = { sql: whereClause, params: [...params] };
             const shapeSel = shapeFilter(facets.includedShapes, facets.excludedShapes, facets.customRatio);

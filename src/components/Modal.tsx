@@ -6,8 +6,12 @@ import { AUDIO_PLAY_EXTS, IMAGE_RENDER_EXTS, VIDEO_PLAY_EXTS } from '../lib/mime
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import type { ReactZoomPanPinchContentRef } from 'react-zoom-pan-pinch';
 import type { NavStatus } from '../lib/modalNavigation';
+import { filtersStore } from '../stores/libraryStore';
 
 type Item = LibraryItem;
+
+const SLIDESHOW_INTERVALS = [3000, 5000, 10000] as const;
+type SlideshowInterval = typeof SLIDESHOW_INTERVALS[number];
 
 const isPlayableExt = (ext: string) =>
     ([...VIDEO_PLAY_EXTS, ...AUDIO_PLAY_EXTS] as readonly string[]).includes(ext.toLowerCase());
@@ -33,6 +37,9 @@ const INTERACTIVE_SELECTOR = 'input, textarea, select, button, a, [contenteditab
 
 export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNext, onPrev, hasNext, hasPrev, navStatus, onRetryNav, onCancelNav }: ModalProps) {
     const [infoOpen, setInfoOpen] = useState(false);
+    const [slideshowActive, setSlideshowActive] = useState(false);
+    const [slideshowIntervalMs, setSlideshowIntervalMs] = useState<SlideshowInterval>(5000);
+    const currentIsPlayable = item ? isPlayableExt(item.ext) : false;
     const touchStartX = useRef(0);
     const zoomScale = useRef(1);
     const lastPinchTime = useRef(0);
@@ -43,6 +50,26 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
 
     const copyGeneration = useRef(0);
     const copyRequest = useRef<AbortController | null>(null);
+
+    // Auto-advance slideshow while open on an image with a next item.
+    // Automatically pauses on close, video/audio items, and at the end of the list.
+    useEffect(() => {
+        if (!isOpen || !slideshowActive || !hasNext || !item || currentIsPlayable) return;
+        const timer = setInterval(() => onNext(), slideshowIntervalMs);
+        return () => clearInterval(timer);
+    }, [isOpen, slideshowActive, hasNext, item?.id, currentIsPlayable, slideshowIntervalMs, onNext]);
+
+    const cycleSlideshowInterval = () => {
+        setSlideshowIntervalMs(current => {
+            const index = SLIDESHOW_INTERVALS.indexOf(current);
+            return SLIDESHOW_INTERVALS[(index + 1) % SLIDESHOW_INTERVALS.length];
+        });
+    };
+
+    const handleSelectColor = (hex: string) => {
+        filtersStore.setKey('color', hex);
+        onClose();
+    };
 
     // Reset zoom & copy state on new image
     useEffect(() => {
@@ -134,6 +161,20 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 return;
             }
             if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            if (e.key.toLowerCase() === 'i' && !e.repeat) {
+                e.preventDefault();
+                setInfoOpen(open => !open);
+                return;
+            }
+            if (e.key === ' ' || e.code === 'Space') {
+                if (e.repeat) return;
+                if (target?.closest('button, input, textarea, select, video, audio, a, [role="slider"], [contenteditable="true"]')) return;
+                if (item && !isPlayableExt(item.ext)) {
+                    e.preventDefault();
+                    setSlideshowActive(active => !active);
+                }
+                return;
+            }
             if (e.key === 'ArrowRight' && hasNext) onNext();
             if (e.key === 'ArrowLeft' && hasPrev) onPrev();
         };
@@ -264,7 +305,32 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
 
                 {/* Top Controls: one action row on mobile (safe-area aware); md+ dissolves the
                     row (display: contents) so each action keeps its absolute desktop position. */}
-                <div className="absolute inset-x-0 top-0 z-50 flex items-center justify-end gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pointer-events-none md:contents">
+                <div className="absolute inset-x-0 top-0 z-50 flex flex-wrap items-center justify-end gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pointer-events-none md:contents">
+                <button
+                    type="button"
+                    className={`relative md:absolute md:top-4 md:right-64 bg-black/40 hover:bg-black/80 w-11 h-11 md:w-10 md:h-10 rounded-full flex items-center justify-center cursor-pointer z-50 transition-colors shadow-lg backdrop-blur-sm pointer-events-auto ${slideshowActive ? 'bg-black/80 text-blue-400' : 'text-white hover:text-blue-400'}`}
+                    onClick={(e) => { e.stopPropagation(); setSlideshowActive(active => !active); }}
+                    title={slideshowActive ? 'Pause slideshow' : 'Start slideshow'}
+                    aria-label={slideshowActive ? 'Pause slideshow' : 'Start slideshow'}
+                    aria-pressed={slideshowActive}
+                >
+                    {slideshowActive ? (
+                        <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6V5zm8 0h4v14h-4V5z"></path></svg>
+                    ) : (
+                        <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5-13-7.5z"></path></svg>
+                    )}
+                </button>
+                {slideshowActive && (
+                    <button
+                        type="button"
+                        className="relative md:absolute md:top-4 md:right-76 min-w-11 h-11 md:min-w-10 md:h-10 px-2 bg-black/80 hover:bg-black/90 text-blue-400 rounded-full flex items-center justify-center cursor-pointer z-50 transition-colors shadow-lg backdrop-blur-sm pointer-events-auto text-xs font-semibold"
+                        onClick={(e) => { e.stopPropagation(); cycleSlideshowInterval(); }}
+                        title={`Slideshow interval: ${slideshowIntervalMs / 1000}s (click to change)`}
+                        aria-label={`Slideshow interval: ${slideshowIntervalMs / 1000}s, click to change`}
+                    >
+                        {slideshowIntervalMs / 1000}s
+                    </button>
+                )}
                 <button
                     className={`relative md:absolute md:top-4 md:right-16 bg-black/40 hover:bg-black/80 text-white rounded-full w-11 h-11 md:w-10 md:h-10 cursor-pointer z-50 font-bold flex items-center justify-center transition-colors shadow-lg backdrop-blur-sm pointer-events-auto ${infoOpen ? 'bg-black/80 text-blue-400' : ''}`}
                     onClick={(e) => { e.stopPropagation(); setInfoOpen(!infoOpen); }}
@@ -469,7 +535,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 </div>
             </div>
 
-            <ModalInfoPanel key={item.id} item={item} infoOpen={infoOpen} onDismiss={() => setInfoOpen(false)} onClose={onClose} />
+            <ModalInfoPanel key={item.id} item={item} infoOpen={infoOpen} onDismiss={() => setInfoOpen(false)} onClose={onClose} onSelectColor={handleSelectColor} />
         </div>
     );
 }
