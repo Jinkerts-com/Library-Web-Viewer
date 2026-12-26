@@ -193,6 +193,36 @@ export class ScanClient {
         }
     }
 
+    /**
+     * Tear down everything tied to the current library and return to a clean idle
+     * state. If components are still subscribed, reopen the stream immediately so
+     * it reconnects with the newly selected library cookie.
+     */
+    reconnect(): void {
+        if (this.disposed) return;
+        this.closeStream();
+        this.invalidateStatusRequests();
+        this.cancelCooldownTick?.();
+        this.cancelCooldownTick = null;
+
+        this.phase = 'idle';
+        this.scannedCount = 0;
+        this.totalItems = null;
+        this.notice = null;
+        this.cooldownEnds = 0;
+        this.cooldownSeconds = 0;
+        this.sawRunning = false;
+        this.lastFinishedAt = undefined;
+        this.pollFailures = 0;
+        // Clear polling before stopPolling so it tears down timers/tokens without
+        // emitting a stale intermediate state; we emit the clean state once below.
+        this.polling = false;
+        this.stopPolling();
+        this.emit();
+
+        if (this.attached > 0) this.openStream();
+    }
+
     /** User click. Ignored unless idle, so double clicks produce exactly one POST. */
     async start(): Promise<void> {
         if (this.disposed || this.phase !== 'idle') return;

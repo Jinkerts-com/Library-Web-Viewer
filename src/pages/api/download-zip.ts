@@ -1,9 +1,12 @@
-import { libraryPath } from '../../lib/db';
+import type { APIRoute } from 'astro';
 import { createDownloadZipHandler } from '../../lib/downloadZipHandler';
-import { ensureLockState, productionAccessDeps } from '../../lib/mediaAccess';
+import { getLibraryContext } from '../../lib/libraryRegistry';
 
-export const POST = createDownloadZipHandler({
-    access: productionAccessDeps,
-    ensureLockState,
-    getLibraryPath: () => libraryPath
-});
+export const POST: APIRoute = async (context) => {
+    const library = await getLibraryContext(context.request);
+    return createDownloadZipHandler({
+        access: library.access,
+        ensureLockState: library.ensureLockState,
+        getLibraryPath: library.getLibraryPath
+    })(context);
+};

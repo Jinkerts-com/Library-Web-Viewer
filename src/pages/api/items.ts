@@ -1,13 +1,16 @@
-import { db, folderCache, findFolderById, getAllSubFolderIds } from '../../lib/db';
+import type { APIRoute } from 'astro';
 import { createItemsHandler } from '../../lib/itemsHandler';
-import { ensureLockState, getLockState } from '../../lib/mediaAccess';
+import { getLibraryContext } from '../../lib/libraryRegistry';
 
-export const GET = createItemsHandler({
-    db,
-    ensureLockState,
-    getLockState,
-    subtreeFolderIds: (folderId) => {
-        const folder = findFolderById(folderCache.folders, folderId);
-        return folder ? Array.from(getAllSubFolderIds(folder)) : null;
-    }
-});
+export const GET: APIRoute = async (context) => {
+    const library = await getLibraryContext(context.request);
+    return createItemsHandler({
+        db: library.db,
+        ensureLockState: library.ensureLockState,
+        getLockState: library.access.getLockState,
+        subtreeFolderIds: (folderId) => {
+            const folder = library.findFolder(folderId);
+            return folder ? Array.from(library.subtreeIds(folder)) : null;
+        }
+    })(context);
+};

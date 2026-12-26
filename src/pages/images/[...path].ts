@@ -1,9 +1,12 @@
-import { libraryPath } from '../../lib/db';
+import type { APIRoute } from 'astro';
+import { getLibraryContext } from '../../lib/libraryRegistry';
 import { createOriginalHandler } from '../../lib/mediaHandlers';
-import { productionAccessDeps, ensureLockState } from '../../lib/mediaAccess';
 
-export const GET = createOriginalHandler({
-    access: productionAccessDeps,
-    prepare: ensureLockState,
-    getLibraryPath: () => libraryPath
-});
+export const GET: APIRoute = async (context) => {
+    const library = await getLibraryContext(context.request);
+    return createOriginalHandler({
+        access: library.access,
+        prepare: library.ensureLockState,
+        getLibraryPath: library.getLibraryPath
+    })(context);
+};

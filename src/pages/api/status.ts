@@ -1,7 +1,10 @@
+import { getLibraryContext } from '../../lib/libraryRegistry';
 
-import { getScanStatus, db } from '../../lib/db';
-
-export async function GET() {
+export async function GET(context?: { request: Request }) {
+    // Without a request there is no selection to resolve: report the primary library
+    const { getScanStatus, db } = context
+        ? await getLibraryContext(context.request)
+        : await import('../../lib/db');
     const status = getScanStatus();
 
     let count = 0;
@@ -18,7 +21,8 @@ export async function GET() {
     }), {
         headers: {
             "Content-Type": "application/json",
-            "Cache-Control": "no-store"
+            "Cache-Control": "no-store",
+            "Vary": "Cookie"
         }
     });
 }

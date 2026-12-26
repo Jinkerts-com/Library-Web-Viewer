@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { scanEmitter, getScanStatus } from '../../../lib/db';
+import { getLibraryContext } from '../../../lib/libraryRegistry';
 import { createStatusStream, tryAcquireSseConnection } from '../../../lib/sseStream';
 
 export const GET: APIRoute = async ({ request }) => {
@@ -15,9 +15,10 @@ export const GET: APIRoute = async ({ request }) => {
     }
 
     try {
+        const library = await getLibraryContext(request);
         const stream = createStatusStream({
-            emitter: scanEmitter,
-            getStatus: getScanStatus,
+            emitter: library.emitter,
+            getStatus: library.getScanStatus,
             signal: request.signal,
             onClose: release,
         });
@@ -27,6 +28,7 @@ export const GET: APIRoute = async ({ request }) => {
                 'Content-Type': 'text/event-stream',
                 'Cache-Control': 'no-cache',
                 'Connection': 'keep-alive',
+                'Vary': 'Cookie',
             },
         });
     } catch (error) {
