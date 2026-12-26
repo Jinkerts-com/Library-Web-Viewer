@@ -1,4 +1,5 @@
 /// <reference types="bun" />
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -9,6 +10,7 @@ export interface CliArgs {
     host: string;
     port: number;
     dataDir?: string;
+    libraryPath?: string;
     help: boolean;
 }
 
@@ -27,6 +29,7 @@ export const HELP_TEXT = `Library Web Viewer CLI
 
 Usage:
   lwv [command] [options]
+  lwv <path-to-library> [options]
 
 Commands:
   serve                Start the web viewer (default)
@@ -36,6 +39,7 @@ Commands:
   generate-thumbnails  Generate missing thumbnails
 
 Options:
+  -l, --library <path> Path to an Eagle .library folder (auto-isolates its db/)
   --data-dir <path>    Directory holding .env and db/ (also LWV_HOME)
   --host <host>        Address to bind to (default 127.0.0.1, or HOST)
   --port <port>        Port to listen on (default 4321, or PORT)
@@ -62,6 +66,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
     let host = DEFAULT_HOST;
     let port = DEFAULT_PORT;
     let dataDir: string | undefined;
+    let libraryPath: string | undefined;
     let help = false;
 
     const readValue = (flag: string, inline: string | undefined, index: number): [string, number] => {
@@ -110,18 +115,38 @@ export function parseCliArgs(argv: string[]): CliArgs {
             continue;
         }
 
+        if (arg === '--library' || arg === '-l' || arg.startsWith('--library=')) {
+            const inline = arg.startsWith('--library=') ? arg.slice('--library='.length) : undefined;
+            const [value, nextIndex] = readValue('--library', inline, i);
+            if (!value.trim()) throw new Error('--library requires a value.');
+            libraryPath = value;
+            i = nextIndex;
+            continue;
+        }
+
         if (arg.startsWith('-')) {
             throw new Error(`Unknown option: ${arg}`);
+        }
+
+        if ((COMMANDS as readonly string[]).includes(arg)) {
+            if (command !== undefined) {
+                throw new Error(`Unexpected argument: ${arg}`);
+            }
+            command = arg as CliCommand;
+            continue;
+        }
+
+        // Allow passing a .library folder path positionally (e.g. drag-and-drop onto lwv.exe)
+        if (!libraryPath && (arg.includes('/') || arg.includes('\\') || arg.toLowerCase().endsWith('.library'))) {
+            libraryPath = arg;
+            continue;
         }
 
         if (command !== undefined) {
             throw new Error(`Unexpected argument: ${arg}`);
         }
 
-        if (!(COMMANDS as readonly string[]).includes(arg)) {
-            throw new Error(`Unknown command "${arg}". Expected one of: ${COMMANDS.join(', ')}.`);
-        }
-        command = arg as CliCommand;
+        throw new Error(`Unknown command "${arg}". Expected one of: ${COMMANDS.join(', ')}.`);
     }
 
     return {
@@ -129,8 +154,19 @@ export function parseCliArgs(argv: string[]): CliArgs {
         host,
         port,
         dataDir,
+        libraryPath,
         help,
     };
+}
+
+export function libraryDataDir(baseDataDir: string, resolvedLibraryPath: string): string {
+    const normalized = process.platform === 'win32'
+        ? resolvedLibraryPath.toLowerCase()
+        : resolvedLibraryPath;
+    const hash = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 8);
+    const rawName = path.basename(resolvedLibraryPath).replace(/\.library$/i, '');
+    const slug = rawName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'library';
+    return path.join(baseDataDir, 'libraries', `${slug}-${hash}`);
 }
 
 function isCompiledExecutable(): boolean {
@@ -167,17 +203,10 @@ async function main(argv: string[]): Promise<void> {
     const rawDataDir = args.dataDir
         ?? (process.env.LWV_HOME && process.env.LWV_HOME.trim() ? process.env.LWV_HOME.trim() : undefined)
         ?? (compiled ? exeDir : originalCwd);
-    const dataDir = path.resolve(originalCwd, rawDataDir);
+    const baseDataDir = path.resolve(originalCwd, rawDataDir);
 
-    try {
-        process.chdir(dataDir);
-    } catch (error: any) {
-        console.error(`[LWV] Cannot use data directory "${dataDir}": ${error?.message ?? error}`);
-        process.exit(1);
-    }
-
-    // Explicitly load .env from the data directory; ignore a missing file.
-    const envFile = path.join(dataDir, '.env');
+    // Explicitly load .env from the base data directory; ignore a missing file.
+    const envFile = path.join(baseDataDir, '.env');
     try {
         process.loadEnvFile(envFile);
     } catch (error: any) {
@@ -185,6 +214,25 @@ async function main(argv: string[]): Promise<void> {
             console.error(`[LWV] Failed to load ${envFile}: ${error?.message ?? error}`);
             process.exit(1);
         }
+    }
+
+    // When --library (or drag-and-drop path) is given without an explicit --data-dir,
+    // automatically isolate its SQLite DB and thumbnail cache under libraries/<name>-<hash>/.
+    let dataDir = baseDataDir;
+    if (args.libraryPath) {
+        const resolvedLib = path.resolve(originalCwd, args.libraryPath);
+        process.env.LIBRARY_PATH = resolvedLib;
+        if (!args.dataDir) {
+            dataDir = libraryDataDir(baseDataDir, resolvedLib);
+            fs.mkdirSync(dataDir, { recursive: true });
+        }
+    }
+
+    try {
+        process.chdir(dataDir);
+    } catch (error: any) {
+        console.error(`[LWV] Cannot use data directory "${dataDir}": ${error?.message ?? error}`);
+        process.exit(1);
     }
 
     // Bundled exiftool lives next to the executable (or in the working directory).
