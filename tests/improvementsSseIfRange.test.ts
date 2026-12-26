@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
@@ -17,12 +17,9 @@ import {
 mock.module('../src/lib/db', () => ({
     scanEmitter: new EventEmitter(),
     getScanStatus: () => ({ isScanning: false, scannedCount: 0 }),
+    db: { query: () => ({ get: () => ({ c: 0 }) }) },
 }));
 const { GET: statusStreamGET } = await import('../src/pages/api/status/stream');
-
-afterAll(() => {
-    mock.restore();
-});
 
 const dirs: string[] = [];
 afterEach(() => {
