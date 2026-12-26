@@ -34,7 +34,7 @@ export interface Item {
 export interface ScanFs {
     readFile(filePath: string): Promise<string>;
     readdir(dirPath: string): Promise<string[]>;
-    stat(filePath: string): Promise<{ mtimeMs: number }>;
+    stat(filePath: string): Promise<{ mtimeMs: number; size: number }>;
     exists(filePath: string): boolean;
 }
 
@@ -58,7 +58,9 @@ export interface IndexerDeps {
     /** Receives the parsed library-level metadata.json (folders, tag groups). Return false when it was rejected. */
     onLibraryMetadata?: (metadata: any) => boolean | void;
     /** Called after the index changed (end of a scan, after a watcher mutation). */
-    onIndexChanged?: () => void;
+    onIndexChanged?: (source: 'scan' | 'watcher') => void;
+    /** Fail a scan when the library-level metadata.json is missing (set in production). */
+    requireLibraryMetadata?: boolean;
     fs?: Partial<ScanFs>;
     logger?: Logger;
     now?: () => number;
@@ -118,13 +120,31 @@ export function nonThrowingLogger<L extends Partial<Logger>>(logger: L): L {
 
 const INFO_SUFFIX = ".info";
 
+/** Most item metadata files a scan stats/reads at once. */
+export const SCAN_READ_CONCURRENCY = 32;
+
+type FileStamp = { mtimeMs: number; size: number };
+
+/** `Promise.all(items.map(fn))` with at most `limit` calls in flight; results keep input order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+    const results = new Array<R>(items.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (next < items.length) {
+            const index = next++;
+            results[index] = await fn(items[index]);
+        }
+    }));
+    return results;
+}
+
 /** Removes the trailing `.info` only (never an earlier occurrence). Null if the name has no such suffix. */
 export function itemIdFromDirName(dirName: string): string | null {
     return dirName.endsWith(INFO_SUFFIX) ? dirName.slice(0, -INFO_SUFFIX.length) : null;
 }
 
-const UPSERT_SQL = `INSERT INTO items (id, name, ext, size, modificationTime, btime, width, height, tags, folders, description, palettes, star, duration, isDeleted, last_scanned)
-VALUES ($id, $name, $ext, $size, $modificationTime, $btime, $width, $height, $tags, $folders, $description, $palettes, $star, $duration, $isDeleted, $last_scanned)
+const UPSERT_SQL = `INSERT INTO items (id, name, ext, size, modificationTime, btime, width, height, tags, folders, description, palettes, star, duration, isDeleted, last_scanned, meta_mtime, meta_size)
+VALUES ($id, $name, $ext, $size, $modificationTime, $btime, $width, $height, $tags, $folders, $description, $palettes, $star, $duration, $isDeleted, $last_scanned, $meta_mtime, $meta_size)
 ON CONFLICT(id) DO UPDATE SET
     name = excluded.name,
     ext = excluded.ext,
@@ -140,7 +160,9 @@ ON CONFLICT(id) DO UPDATE SET
     star = excluded.star,
     duration = excluded.duration,
     isDeleted = excluded.isDeleted,
-    last_scanned = excluded.last_scanned`;
+    last_scanned = excluded.last_scanned,
+    meta_mtime = excluded.meta_mtime,
+    meta_size = excluded.meta_size`;
 
 type PendingMutation = 'upsert' | 'remove';
 
@@ -239,7 +261,7 @@ export class LibraryIndexer {
         }
     }
 
-    private upsertItem(item: Item, lastScanned: number) {
+    private upsertItem(item: Item, lastScanned: number, stamp: FileStamp | null) {
         this.stmt(UPSERT_SQL).run({
             $id: item.id,
             $name: item.name,
@@ -256,7 +278,9 @@ export class LibraryIndexer {
             $star: item.star || 0,
             $duration: item.duration || 0,
             $isDeleted: item.isDeleted ? 1 : 0,
-            $last_scanned: lastScanned
+            $last_scanned: lastScanned,
+            $meta_mtime: stamp?.mtimeMs ?? null,
+            $meta_size: stamp?.size ?? null
         });
     }
 
@@ -306,7 +330,7 @@ export class LibraryIndexer {
         }
 
         try {
-            this.deps.onIndexChanged?.();
+            this.deps.onIndexChanged?.('scan');
         } catch (error) {
             this.log.error("Index change hook failed:", error);
         }
@@ -333,7 +357,20 @@ export class LibraryIndexer {
                 result.errorCode = 'library_metadata_invalid';
                 return;
             }
-            this.deps.onLibraryMetadata?.(mainMetadata);
+            // A rejected document means a misconfigured library: stop before any inventory work
+            if (this.deps.onLibraryMetadata?.(mainMetadata) === false) {
+                result.status = 'failed';
+                result.error = "Library metadata.json was rejected";
+                result.errorCode = 'library_metadata_invalid';
+                return;
+            }
+        } else if (this.deps.requireLibraryMetadata && this.fsOps.exists(this.imagesDir)) {
+            // (A missing images directory is reported by the inventory step below instead)
+            this.log.error("[SCAN] Library metadata.json not found; leaving the index untouched.");
+            result.status = 'failed';
+            result.error = "Library metadata.json not found";
+            result.errorCode = 'library_metadata_invalid';
+            return;
         }
 
         // 1. Inventory. Everything destructive depends on this succeeding.
@@ -360,9 +397,9 @@ export class LibraryIndexer {
         result.total = infoFolderNames.length;
         this.log.info(`[SCAN] Found ${infoFolderNames.length} item folders.`);
 
-        const existingItemMap = new Map<string, number>();
-        const rows = this.stmt("SELECT id, last_scanned FROM items").all() as { id: string; last_scanned: number }[];
-        rows.forEach(r => existingItemMap.set(r.id, r.last_scanned));
+        type IndexedRow = { id: string; last_scanned: number; meta_mtime: number | null; meta_size: number | null };
+        const rows = this.stmt("SELECT id, last_scanned, meta_mtime, meta_size FROM items").all() as IndexedRow[];
+        const existingItemMap = new Map(rows.map(r => [r.id, r]));
 
         const now = this.now();
         const queryTouch = this.stmt(`UPDATE items SET last_scanned = $now WHERE id = $id`);
@@ -370,31 +407,36 @@ export class LibraryIndexer {
         for (let i = 0; i < infoFolderNames.length; i += this.batchSize) {
             const batchFolders = infoFolderNames.slice(i, i + this.batchSize);
 
-            const results = await Promise.all(batchFolders.map(async (folderName) => {
+            const results = await mapLimit(batchFolders, SCAN_READ_CONCURRENCY, async (folderName) => {
                 const id = itemIdFromDirName(folderName)!;
                 const metaPath = path.join(this.imagesDir, folderName, "metadata.json");
 
                 try {
                     const stats = await this.fsOps.stat(metaPath);
-                    const lastScanned = existingItemMap.get(id);
+                    const row = existingItemMap.get(id);
 
-                    if (lastScanned && stats.mtimeMs < lastScanned) {
+                    // last_scanned = 0 flags a forced re-read (failed read, schema change).
+                    // Any difference counts: synced edits can carry an older mtime.
+                    if (row?.last_scanned && row.meta_mtime === stats.mtimeMs && row.meta_size === stats.size) {
                         return { type: 'skipped' as const, id };
                     }
 
                     const item = JSON.parse(await this.fsOps.readFile(metaPath)) as Item;
                     item.id = id;
-                    return { type: 'upsert' as const, id, item };
+                    // Rows indexed before the stamp columns existed are re-read once; keep their
+                    // generated media unless the mtime says the file changed, to avoid a mass rebuild.
+                    const keepCache = !!row?.last_scanned && row.meta_mtime === null && stats.mtimeMs < row.last_scanned;
+                    return { type: 'upsert' as const, id, item, stamp: stats, keepCache };
                 } catch (e) {
                     this.log.verbose("Failed to read/stat metadata for", id, e);
                     return { type: 'failed' as const, id, error: e instanceof Error ? e.message : String(e) };
                 }
-            }));
+            });
 
-            const upserts: Item[] = [];
+            const upserts: { item: Item; stamp: FileStamp; keepCache: boolean }[] = [];
             const touches: string[] = [];
             for (const r of results) {
-                if (r.type === 'upsert') upserts.push(r.item);
+                if (r.type === 'upsert') upserts.push(r);
                 else if (r.type === 'skipped') touches.push(r.id);
                 else result.failures.push({ id: r.id, error: r.error });
             }
@@ -403,9 +445,9 @@ export class LibraryIndexer {
             // next scan re-reads them even if the file's mtime is older than the old marker.
             const failedIds = results.flatMap(r => r.type === 'failed' ? [r.id] : []);
             this.inTransaction(() => {
-                for (const item of upserts) {
-                    this.deps.invalidateCache(item.id);
-                    this.upsertItem(item, now);
+                for (const { item, stamp, keepCache } of upserts) {
+                    if (!keepCache) this.deps.invalidateCache(item.id);
+                    this.upsertItem(item, now, stamp);
                 }
                 for (const id of touches) {
                     queryTouch.run({ $now: now, $id: id });
@@ -502,7 +544,7 @@ export class LibraryIndexer {
         }
         try {
             if (this.deps.onLibraryMetadata?.(metadata) === false) return 'rejected';
-            this.deps.onIndexChanged?.();
+            this.deps.onIndexChanged?.('watcher');
         } catch (error) {
             this.log.error("[WATCHER] Library metadata hook failed:", error);
             return 'rejected';
@@ -557,6 +599,9 @@ export class LibraryIndexer {
                 this.log.info(`[WATCHER] Removed item: ${id}`);
             } else {
                 let item: Item;
+                // Stat before reading: a write in between leaves a stale stamp, so the next
+                // scan re-reads. A failed stat stores none, which has the same effect.
+                const stamp = await this.fsOps.stat(this.metadataPathFor(id)).catch(() => null);
                 try {
                     item = JSON.parse(await this.fsOps.readFile(this.metadataPathFor(id))) as Item;
                 } catch (e) {
@@ -567,11 +612,11 @@ export class LibraryIndexer {
                 }
                 item.id = id;
                 this.deps.invalidateCache(id);
-                this.upsertItem(item, this.now());
+                this.upsertItem(item, this.now(), stamp);
                 this.log.info(`[WATCHER] Updated item: ${id} (${item.name})`);
             }
             // During a scan the end-of-scan hook covers this
-            if (!this.scanning) this.deps.onIndexChanged?.();
+            if (!this.scanning) this.deps.onIndexChanged?.('watcher');
             return 'applied';
         } catch (e) {
             this.log.error(`[WATCHER ERROR] Failed to apply ${kind} for item ${id}`, e);

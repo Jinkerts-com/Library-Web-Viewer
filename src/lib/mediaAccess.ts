@@ -1,5 +1,7 @@
-import { db, folderCache, libraryPath, performLibraryScan } from './db';
-import { createLockInitializer, lockStateFromCache } from './lockSnapshot';
+import fs from 'fs';
+import path from 'path';
+import { db, folderCache, libraryPath, performLibraryScan, updateTagCache } from './db';
+import { createLockInitializer, lockStateFromCache, publishLockSnapshot } from './lockSnapshot';
 import { parseFolderMembership, type AccessDeps, type AccessItem, type LockState } from './itemAccess';
 
 /** Production wiring of itemAccess: live folder cache + SQLite lookup. */
@@ -20,19 +22,40 @@ export function lookupItem(id: string): AccessItem | null {
 export const productionAccessDeps: AccessDeps = { getLockState, lookupItem };
 
 /**
- * Makes one best-effort attempt to load lock metadata (via a scan, as /api/meta
- * does) when it is not ready. Overlapping requests coalesce into one attempt,
- * but SEQUENTIAL requests while still unready retry at most once per
- * LOCK_RETRY_INTERVAL_MS (a failed attempt is not repeated on every request).
- * Once lock metadata has loaded (even a legitimately folderless library) no
- * further attempt is made. Callers must still check readiness afterwards: a
- * failed or busy attempt leaves it unready and protected content denied.
+ * Makes one best-effort attempt to load lock metadata when it is not ready, by
+ * reading only the library's root metadata.json (not by waiting for a scan).
+ * Overlapping requests coalesce into one attempt; after a failure, sequential
+ * requests wait out an exponential backoff (LOCK_RETRY_INTERVAL_MS doubling up
+ * to LOCK_RETRY_MAX_MS) before the next one. Once lock metadata has loaded
+ * (even a legitimately folderless library) no further attempt is made. Callers
+ * must still check readiness afterwards: a failed attempt leaves it unready
+ * and protected content denied.
  */
 export const LOCK_RETRY_INTERVAL_MS = 3000;
+export const LOCK_RETRY_MAX_MS = 60_000;
+
+let failedAttempts = 0;
+let nextAttemptAt = 0;
+
+async function loadLockState() {
+    try {
+        const metadata = JSON.parse(await fs.promises.readFile(path.join(libraryPath, 'metadata.json'), 'utf8'));
+        const result = publishLockSnapshot(folderCache, metadata);
+        if (!result.ok) throw new Error(result.reason);
+    } catch (error) {
+        nextAttemptAt = Date.now() + Math.min(LOCK_RETRY_INTERVAL_MS * 2 ** failedAttempts++, LOCK_RETRY_MAX_MS);
+        console.error("Could not load lock state from the library's metadata.json:", error);
+        return;
+    }
+    failedAttempts = 0;
+    nextAttemptAt = 0;
+    updateTagCache();
+    // Refresh the index in the background; clients follow it through the scan status stream
+    void performLibraryScan();
+}
 
 export const ensureLockState = createLockInitializer(
     () => folderCache.lastUpdated > 0,
-    () => performLibraryScan(),
-    () => !!libraryPath,
-    { retryIntervalMs: LOCK_RETRY_INTERVAL_MS }
+    loadLockState,
+    () => !!libraryPath && Date.now() >= nextAttemptAt
 );

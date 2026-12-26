@@ -270,13 +270,13 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
         const isHighPriority = index < 4;
 
         return (
-            <div
+            <button type="button"
                 key={item.id}
-                className={`grid-item group relative overflow-hidden rounded-lg shadow-sm hover:shadow-md cursor-pointer bg-zinc-200 dark:bg-zinc-800 transition-all duration-200 ${layout === 'masonry' ? 'mb-4' : ''}`}
+                className={`grid-item block w-full group relative overflow-hidden rounded-lg shadow-sm hover:shadow-md cursor-pointer bg-zinc-200 dark:bg-zinc-800 transition-all duration-200 ${layout === 'masonry' ? 'mb-4' : ''}`}
                 onClick={() => handleItemClick(item)}
                 style={style}
             >
-                <div className="absolute inset-0 border-2 border-transparent group-hover:border-blue-500 rounded-lg z-10 pointer-events-none transition-colors"></div>
+                <span className="absolute inset-0 border-2 border-transparent group-hover:border-blue-500 rounded-lg z-10 pointer-events-none transition-colors"></span>
 
                 <img
                     src={thumbUrl}
@@ -299,20 +299,20 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
                 />
 
                 {isVideo && (
-                    <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 bg-black/40 backdrop-blur-sm rounded-full flex items-center justify-center pointer-events-none">
+                    <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 bg-black/40 backdrop-blur-sm rounded-full flex items-center justify-center pointer-events-none">
                         <svg viewBox="0 0 24 24" className="w-5 h-5 fill-white ml-0.5" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
-                    </div>
+                    </span>
                 )}
                 {isAudio && (
-                    <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 bg-black/40 backdrop-blur-sm rounded-full flex items-center justify-center pointer-events-none">
+                    <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 bg-black/40 backdrop-blur-sm rounded-full flex items-center justify-center pointer-events-none">
                         <svg viewBox="0 0 24 24" className="w-5 h-5 fill-white" aria-hidden="true"><path d="M12 3v9.28a4.39 4.39 0 0 0-1.5-.28 4.5 4.5 0 1 0 4.5 4.5V6h3V3z" /></svg>
-                    </div>
+                    </span>
                 )}
 
-                <div className="absolute bottom-1 right-1 px-1.5 py-0.5 bg-black/60 rounded text-[10px] text-white font-medium uppercase opacity-0 group-hover:opacity-100 transition-opacity">
+                <span className="absolute bottom-1 right-1 px-1.5 py-0.5 bg-black/60 rounded text-[10px] text-white font-medium uppercase opacity-0 group-hover:opacity-100 transition-opacity">
                     {item.ext}
-                </div>
-            </div>
+                </span>
+            </button>
         );
     };
 

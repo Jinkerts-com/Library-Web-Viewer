@@ -30,3 +30,10 @@
    scrollbar-width: thin;
    scrollbar-color: #3f3f46 #18181b; /* zinc-700 zinc-900 */
 }
+
+/* Shared keyboard focus ring. Unlayered on purpose so it wins over outline-none
+   utilities; programmatic focus targets (tabindex=-1) are excluded. */
+:focus-visible:not([tabindex="-1"]) {
+    outline: 2px solid #3b82f6;
+    outline-offset: 2px;
+}

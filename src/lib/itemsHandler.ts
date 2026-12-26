@@ -56,6 +56,16 @@ const SAFE_PALETTES = safeArray('items.palettes');
 /** Membership is well-formed: NULL/'' (folderless) or a JSON array containing only strings. */
 const MEMBERSHIP_OK = `(items.folders IS NULL OR items.folders = '' OR (${SAFE_FOLDERS} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM json_each(${SAFE_FOLDERS}) WHERE type <> 'text')))`;
 
+function hashSeedToInt32(seed: string): number {
+    // FNV-1a over the seed, folded into a 31-bit positive SQLite integer.
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < seed.length; i++) {
+        hash ^= seed.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193);
+    }
+    return hash & 0x7fffffff;
+}
+
 function hexToRgb(hex: string): [number, number, number] | null {
     const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
     return result ? [parseInt(result[1], 16), parseInt(result[2], 16), parseInt(result[3], 16)] : null;
@@ -85,6 +95,7 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
             const limit = parseLimit(url.searchParams.get('limit'));
             const sortBy = url.searchParams.get('sortBy') || 'modificationTime';
             const sortOrder = url.searchParams.get('sortOrder') || 'desc';
+            const seedParam = url.searchParams.get('seed');
             const excludedTagsStr = url.searchParams.get('excludedTags');
             const specialFilter = url.searchParams.get('specialFilter');
             const colorHex = url.searchParams.get('color');
@@ -233,10 +244,22 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
             const safeOrder = sortOrder === "asc" ? "ASC" : "DESC";
 
             // Secondary key keeps ties in a stable order; the unique id last makes
-            // pages deterministic (no duplicate/skipped rows). Random stays random.
-            const orderClause = specialFilter === 'random'
-                ? ` ORDER BY RANDOM()`
-                : ` ORDER BY ${sortExpr} ${safeOrder}, modificationTime DESC, items.id ASC`;
+            // pages deterministic (no duplicate/skipped rows). Seeded random is a
+            // deterministic pseudo-random permutation of rowid keyed by the seed;
+            // without a seed random stays RANDOM() (backwards compatible).
+            const randomSort = specialFilter === 'random' || sortBy === 'random';
+            let orderClause: string;
+            if (randomSort) {
+                if (seedParam !== null && seedParam !== '') {
+                    const seed = hashSeedToInt32(seedParam);
+                    const multiplier = ((seed ^ 0x9e3779b9) | 1) & 0x7fffffff;
+                    orderClause = ` ORDER BY ((items.rowid * ${multiplier} + ${seed}) & 2147483647) ASC, items.id ASC`;
+                } else {
+                    orderClause = ` ORDER BY RANDOM()`;
+                }
+            } else {
+                orderClause = ` ORDER BY ${sortExpr} ${safeOrder}, modificationTime DESC, items.id ASC`;
+            }
 
             const countRow = deps.db.query(`SELECT COUNT(*) as count FROM items ${itemsWhere.sql}`).get(...itemsWhere.params) as { count: number } | undefined;
             const totalItems = countRow?.count || 0;

@@ -81,11 +81,13 @@ describe("hidden path predicate", () => {
 interface Folder extends FolderLike { children?: Folder[] }
 const tree: Folder = { id: 'P', password: 'pw', children: [{ id: 'C1', password: 'c' }, { id: 'C2' }] };
 const subtree = (f: Folder): string[] => [f.id, ...(f.children ?? []).flatMap(subtree)];
-const common = { guard: () => null, findFolder: (id: string) => (id === 'P' ? tree : null), subtreeIds: subtree };
+const findIn = (f: Folder, id: string): Folder | null =>
+    f.id === id ? f : (f.children ?? []).map(c => findIn(c, id)).find(Boolean) ?? null;
+const common = { guard: () => null, findFolder: (id: string) => findIn(tree, id), subtreeIds: subtree };
 
 const post = (body: BodyInit, headers: Record<string, string> = { 'content-type': 'application/json' }) =>
     ({ request: new Request('http://lib.local/api/x', { method: 'POST', headers, body }) });
-const cookiePair = (id: string) => unlockCookie(id).split(';')[0];
+const cookiePair = (id: string, password?: string) => unlockCookie(id, { password }).split(';')[0];
 const expectPrivate = (res: Response) => {
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(res.headers.get('vary')).toBe('Cookie');
@@ -93,7 +95,7 @@ const expectPrivate = (res: Response) => {
 
 describe("re-locking a subtree", () => {
     test("expires every unlock cookie held inside the subtree, and only those", async () => {
-        const cookie = [cookiePair('C1'), cookiePair('OTHER'), 'unlocked_C2=forged'].join('; ');
+        const cookie = [cookiePair('C1', 'c'), cookiePair('OTHER', 'o'), 'unlocked_C2=forged'].join('; ');
         const res = await createLockHandler(common)(post(JSON.stringify({ folderId: 'P' }), { 'content-type': 'application/json', cookie }));
         const cookies = res.headers.getSetCookie();
         expect(cookies.map(c => c.split('=')[0])).toEqual(['unlocked_P', 'unlocked_C1']);

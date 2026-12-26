@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from '@nanostores/react';
+import { useIsMobile } from './FacetFilterPopover';
 import { eagleColor } from '../lib/eagleColors';
 import { sortFoldersByName } from '../lib/folderPresentation';
 import { isAlertNotice } from '../lib/scanClient';
@@ -10,7 +11,8 @@ import {
     markFoldersLocked,
     filtersStore,
     setFolderId,
-    clearFilters, // Used for "All"
+    clearFilters,
+    setSpecialFilter,
     type Folder,
     sidebarOpenStore,
     setSidebarOpen,
@@ -91,23 +93,28 @@ const FolderItem = ({ folder, depth = 0 }: { folder: Folder, depth?: number }) =
     return (
         <>
             <div
-                className={`folder-item flex items-center px-3 py-1.5 mx-2 rounded-md cursor-pointer transition-colors text-sm ${isActive ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'} ${isLocked ? 'opacity-60' : ''}`}
+                className={`folder-item flex items-center px-3 mx-2 rounded-md cursor-pointer transition-colors text-sm ${isActive ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'} ${isLocked ? 'opacity-60' : ''}`}
                 style={{ paddingLeft: `${depth * 16 + 12}px` }}
-                onClick={() => setFolderId(folder.id)}
             >
-                <div onClick={hasChildren ? handleToggle : undefined} className={`mr-1 -ml-1 ${hasChildren ? 'cursor-pointer hover:bg-black/10 dark:hover:bg-white/10 rounded' : ''} w-4 h-4 flex items-center justify-center`}>
-                    {hasChildren && <CaretIcon expanded={expanded} />}
-                </div>
-                <svg
-                    className={`w-4 h-4 mr-2 shrink-0 ${isActive ? 'fill-white' : eagleColor(folder.iconColor) ? '' : 'fill-blue-400'}`}
-                    style={!isActive && eagleColor(folder.iconColor) ? { fill: eagleColor(folder.iconColor)! } : undefined}
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                ><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" /></svg>
-                <span className="folder-name truncate flex-1">{folder.name}</span>
-                {isLocked && <LockIcon />}
+                {hasChildren ? (
+                    <button type="button" onClick={handleToggle} aria-expanded={expanded}
+                        aria-label={`Toggle ${folder.name}`} className="mr-1 -ml-1 shrink-0 rounded hover:bg-black/10 dark:hover:bg-white/10 w-4 h-4">
+                        <CaretIcon expanded={expanded} />
+                    </button>
+                ) : <span className="w-4 shrink-0" />}
+                <button type="button" className="flex flex-1 min-w-0 items-center text-left py-1.5"
+                    aria-current={isActive ? 'page' : undefined} onClick={() => setFolderId(folder.id)}>
+                    <svg
+                        className={`w-4 h-4 mr-2 shrink-0 ${isActive ? 'fill-white' : eagleColor(folder.iconColor) ? '' : 'fill-blue-400'}`}
+                        style={!isActive && eagleColor(folder.iconColor) ? { fill: eagleColor(folder.iconColor)! } : undefined}
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                    ><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" /></svg>
+                    <span className="folder-name truncate flex-1">{folder.name}</span>
+                    {isLocked && <LockIcon />}
+                </button>
                 {isUnlockedRoot && (
-                    <button
+                    <button type="button"
                         className="ml-auto p-0.5 rounded opacity-60 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 transition-opacity"
                         onClick={handleRelock}
                         title="Lock folder"
@@ -129,8 +136,8 @@ const FolderItem = ({ folder, depth = 0 }: { folder: Folder, depth?: number }) =
 };
 
 const RescanIcon = ({ spinning }: { spinning: boolean }) => (
-    <svg className={`w-5 h-5 ${spinning ? 'animate-spin' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h5M20 20v-5h-5M5.6 15A8 8 0 0018.4 9M18.4 9L20 9M5.6 15L4 15" />
+    <svg className={`w-4 h-4 shrink-0 ${spinning ? 'animate-spin' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
     </svg>
 );
 
@@ -182,6 +189,7 @@ export default function Sidebar() {
     const folders = useStore(foldersStore);
     const filters = useStore(filtersStore);
     const isOpen = useStore(sidebarOpenStore);
+    const mobile = useIsMobile();
     const theme = useStore(themeStore); // Use global theme state
     const isDarkMode = theme === 'dark';
 
@@ -190,18 +198,9 @@ export default function Sidebar() {
         fetchMetadata();
     }, []);
 
-    const handleSpecialFilter = (filter: 'uncategorized' | 'untagged' | 'random' | 'trash' | null) => {
-        // Reset basic filters first
-        clearFilters();
-        // Then apply special
-        if (filter) {
-            filtersStore.setKey('specialFilter', filter);
-        }
-    };
-
     return (
         <>
-            <div className={`sidebar fixed md:relative top-0 left-0 h-screen w-64 bg-zinc-50 dark:bg-zinc-950 border-r border-zinc-200 dark:border-zinc-800 z-50 flex flex-col transition-transform duration-300 transform ${isOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 select-none font-sans shrink-0`}>
+            <div id="library-sidebar" ref={node => { if (node) node.inert = mobile && !isOpen; }} className={`sidebar fixed md:relative top-0 left-0 h-screen w-64 bg-zinc-50 dark:bg-zinc-950 border-r border-zinc-200 dark:border-zinc-800 z-50 flex flex-col transition-transform duration-300 transform ${isOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 select-none font-sans shrink-0`}>
 
                 {/* Header / Logo */}
                 <div className="flex items-center h-16 px-4 shrink-0">
@@ -220,41 +219,46 @@ export default function Sidebar() {
                             <svg className="w-3 h-3 transition-opacity opacity-0 group-hover:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" /></svg>
                         </div>
 
-                        <div className="space-y-0.5">
-                            <div
+                        <div className="flex flex-col space-y-0.5">
+                            <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${!filters.folderId && !filters.specialFilter ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
+                                aria-current={!filters.folderId && !filters.specialFilter ? 'page' : undefined}
                                 onClick={() => clearFilters()}
                             >
                                 <AllIcon /><span className="ml-3 font-medium">All</span>
-                            </div>
+                            </button>
 
-                            <div
+                            <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${filters.specialFilter === 'uncategorized' ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
-                                onClick={() => handleSpecialFilter('uncategorized')}
+                                aria-current={filters.specialFilter === 'uncategorized' ? 'page' : undefined}
+                                onClick={() => setSpecialFilter('uncategorized')}
                             >
                                 <UncategorizedIcon /><span className="ml-3 font-medium">Uncategorized</span>
-                            </div>
+                            </button>
 
-                            <div
+                            <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${filters.specialFilter === 'untagged' ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
-                                onClick={() => handleSpecialFilter('untagged')}
+                                aria-current={filters.specialFilter === 'untagged' ? 'page' : undefined}
+                                onClick={() => setSpecialFilter('untagged')}
                             >
                                 <UntaggedIcon /><span className="ml-3 font-medium">Untagged</span>
-                            </div>
+                            </button>
 
-                            <div
+                            <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${filters.specialFilter === 'random' ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
-                                onClick={() => handleSpecialFilter('random')}
+                                aria-current={filters.specialFilter === 'random' ? 'page' : undefined}
+                                onClick={() => setSpecialFilter('random')}
                             >
                                 <RandomIcon /><span className="ml-3 font-medium">Random</span>
-                            </div>
+                            </button>
 
-                            <div
+                            <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${filters.specialFilter === 'trash' ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
-                                onClick={() => handleSpecialFilter('trash')}
+                                aria-current={filters.specialFilter === 'trash' ? 'page' : undefined}
+                                onClick={() => setSpecialFilter('trash')}
                             >
                                 <TrashIcon /><span className="ml-3 font-medium">Trash</span>
-                            </div>
+                            </button>
                         </div>
                     </div>
 
@@ -277,21 +281,21 @@ export default function Sidebar() {
                     <RescanControl />
 
                     {/* Recursive Toggle */}
-                    <div className="flex items-center gap-2 cursor-pointer" onClick={() => toggleRecursive()}>
-                        <div className={`w-4 h-4 border rounded flex items-center justify-center ${filters.recursive ? 'bg-blue-600 border-blue-600' : 'border-zinc-400 bg-white dark:bg-zinc-800'}`}>
+                    <button type="button" aria-pressed={filters.recursive} className="flex items-center gap-2 cursor-pointer" onClick={() => toggleRecursive()}>
+                        <span className={`w-4 h-4 border rounded flex items-center justify-center ${filters.recursive ? 'bg-blue-600 border-blue-600' : 'border-zinc-400 bg-white dark:bg-zinc-800'}`}>
                             {filters.recursive && <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
-                        </div>
+                        </span>
                         <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Include Subfolders</span>
-                    </div>
+                    </button>
 
-                    <div className="flex items-center gap-2 cursor-pointer" onClick={toggleTheme}>
+                    <button type="button" className="flex items-center gap-2 cursor-pointer" onClick={toggleTheme}>
                         {isDarkMode ?
                             <svg className="w-5 h-5 text-yellow-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
                             :
                             <svg className="w-5 h-5 text-zinc-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" /></svg>
                         }
                         <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">{isDarkMode ? 'Light Mode' : 'Dark Mode'}</span>
-                    </div>
+                    </button>
                 </div>
             </div>
 

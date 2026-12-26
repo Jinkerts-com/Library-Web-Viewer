@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { HexColorPicker } from 'react-colorful';
 
 const PRESET_COLORS = [
@@ -52,27 +52,30 @@ export default function LibraryColorPicker({ currentColor, accuracy, onSelect, o
         setLocalAccuracy(accuracy);
     }, [accuracy]);
 
-    // Debounce Hex Changes
-    useEffect(() => {
-        const handler = setTimeout(() => {
-            if (/^#[0-9A-F]{6}$/i.test(localHex)) {
-                if (!currentColor || localHex.toLowerCase() !== currentColor.toLowerCase()) {
-                    onSelect(localHex);
-                }
-            }
-        }, 150);
-        return () => clearTimeout(handler);
-    }, [localHex, currentColor, onSelect]);
+    const picker = useRef<HTMLDivElement>(null);
 
-    // Debounce Accuracy Changes
+    // Publish whatever valid draft is pending (debounce, blur, pointer-up, dismissal)
+    const commitDraft = useCallback(() => {
+        if (/^#[0-9A-F]{6}$/i.test(localHex) && localHex.toLowerCase() !== currentColor?.toLowerCase()) {
+            onSelect(localHex);
+        }
+        if (localAccuracy !== accuracy) onAccuracyChange(localAccuracy);
+    }, [localHex, currentColor, onSelect, localAccuracy, accuracy, onAccuracyChange]);
+
     useEffect(() => {
-        const handler = setTimeout(() => {
-            if (localAccuracy !== accuracy) {
-                onAccuracyChange(localAccuracy);
-            }
-        }, 150);
-        return () => clearTimeout(handler);
-    }, [localAccuracy, accuracy, onAccuracyChange]);
+        const timer = setTimeout(commitDraft, 150);
+        // Capture before the header dismisses the picker on outside mousedown.
+        const outside = (event: PointerEvent) => {
+            if (!picker.current?.contains(event.target as Node)) commitDraft();
+        };
+        document.addEventListener('pointerdown', outside, true);
+        document.addEventListener('pointerup', commitDraft);
+        return () => {
+            clearTimeout(timer);
+            document.removeEventListener('pointerdown', outside, true);
+            document.removeEventListener('pointerup', commitDraft);
+        };
+    }, [commitDraft]);
 
     const handleHexChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const val = e.target.value;
@@ -83,7 +86,7 @@ export default function LibraryColorPicker({ currentColor, accuracy, onSelect, o
     };
 
     return (
-        <div className="flex flex-col gap-4 w-full bg-[#1b1b1b] p-4 rounded-xl shadow-2xl border border-zinc-800" style={{ width: '280px' }}>
+        <div ref={picker} onBlur={commitDraft} className="flex flex-col gap-4 max-w-full bg-[#1b1b1b] p-4 rounded-xl shadow-2xl border border-zinc-800" style={{ width: '280px' }}>
 
             {/* Colorful Square Picker */}
             <div className="library-picker-override relative">
@@ -103,6 +106,9 @@ export default function LibraryColorPicker({ currentColor, accuracy, onSelect, o
 
                             return (
                                 <button
+                                    type="button"
+                                    aria-label={isClear ? 'Clear color' : `Color ${hex}`}
+                                    aria-pressed={isClear ? undefined : isSelected}
                                     key={hex}
                                     onClick={() => {
                                         if (isClear) {
@@ -114,7 +120,7 @@ export default function LibraryColorPicker({ currentColor, accuracy, onSelect, o
                                         }
                                     }}
                                     title={isClear ? 'Clear Selection' : hex}
-                                    className={`w-7 h-7 rounded-md cursor-pointer overflow-hidden relative transition-transform hover:scale-110 active:scale-95 flex-shrink-0
+                                    className={`w-7 h-7 rounded-md cursor-pointer overflow-hidden relative transition-transform hover:scale-110 active:scale-95 shrink
                                         ${isSelected ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1b1b1b]' : 'ring-1 ring-white/10'}`}
                                     style={{ backgroundColor: isClear ? '#3a3a3a' : hex }}
                                 >
@@ -143,6 +149,7 @@ export default function LibraryColorPicker({ currentColor, accuracy, onSelect, o
                     onChange={handleHexChange}
                     className="bg-transparent text-[#e6e6e6] font-medium tracking-wider text-sm focus:outline-none flex-1 w-full"
                     placeholder="#HEX"
+                    aria-label="Hex color"
                     maxLength={7}
                 />
                 <div className="border-l border-zinc-800 pl-3">
@@ -152,14 +159,15 @@ export default function LibraryColorPicker({ currentColor, accuracy, onSelect, o
 
             {/* Accuracy Slider */}
             <div className="flex items-center gap-3 pt-2">
-                <label className="text-[#a1a1aa] text-sm font-medium">Accuracy:</label>
+                <label htmlFor="color-accuracy" className="text-[#a1a1aa] text-sm font-medium">Accuracy:</label>
                 <input
+                    id="color-accuracy"
                     type="range"
                     min="0"
                     max="150"
                     value={150 - localAccuracy}
                     onChange={(e) => setLocalAccuracy(150 - parseInt(e.target.value))}
-                    className="flex-1 h-1.5 bg-[#3a3a3a] rounded-lg appearance-none cursor-pointer"
+                    className="flex-1 min-w-0 h-1.5 bg-[#3a3a3a] rounded-lg appearance-none cursor-pointer"
                 />
             </div>
 

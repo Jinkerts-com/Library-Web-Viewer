@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM oven/bun:1 AS builder
+FROM oven/bun:1.3.6 AS builder
 WORKDIR /app
 
 # Copy dependency files
@@ -17,7 +17,7 @@ COPY public ./public
 RUN bun run build
 
 # Stage 2: Production runtime
-FROM oven/bun:1-slim AS production
+FROM oven/bun:1.3.6-slim AS production
 WORKDIR /app
 
 # Set production environment variables
@@ -25,12 +25,18 @@ ENV HOST=0.0.0.0
 ENV PORT=4321
 ENV NODE_ENV=production
 
+# Install production-only dependencies so dev/build tools are not shipped.
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
 # Copy only the necessary build artifacts and scripts from the builder stage
-COPY --from=builder /app/package.json ./
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/scripts ./scripts
-COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/src ./src
+
+# Create the database directory (kept root-owned by default so existing host bind mounts
+# like ./library-db:/app/db remain writable across upgrades without manual chown).
+RUN mkdir -p /app/db
 
 # Expose the application port
 EXPOSE 4321

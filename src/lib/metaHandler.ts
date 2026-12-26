@@ -50,7 +50,7 @@ export function createMetaHandler<F extends MetaFolder>({ ensureLockState, getCa
         // Folders this client already unlocked (valid session cookie), so the UI
         // stays unlocked across page reloads
         const unlockedIds = new Set<string>();
-        getUnlockedFolderIds(request).forEach(id => {
+        getUnlockedFolderIds(request, (id) => findFolder(id)?.password).forEach(id => {
             const folder = findFolder(id);
             if (folder) for (const sub of subtreeIds(folder)) unlockedIds.add(sub);
         });

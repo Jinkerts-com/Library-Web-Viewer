@@ -45,12 +45,12 @@ for (const unlocking of [true, false]) {
 }
 
 test('both saved and live zoom respect the grid limits', () => {
-    for (const [input, expected] of [[0, 50], [175, 175], [999, 350]]) {
+    for (const [input, expected] of [[0, 50], [175, 175], [999, 600]]) {
         const saved = readSavedPreferences({ getItem: key => key === 'library_zoom' ? String(input) : null });
         expect(saved.zoom).toBe(expected);
         setZoom(input);
         expect(zoomLevelStore.get()).toBe(expected);
     }
     setZoom(NaN);
-    expect(zoomLevelStore.get()).toBe(350);
+    expect(zoomLevelStore.get()).toBe(600);
 });

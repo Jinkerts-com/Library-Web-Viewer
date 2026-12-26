@@ -61,8 +61,9 @@ export function normalizePalettes(raw: unknown): Palette[] {
 }
 
 export function serializeItem(row: Record<string, unknown>): SerializedItem {
+    const { meta_mtime: _metaMtime, meta_size: _metaSize, ...rest } = row;
     return {
-        ...row,
+        ...rest,
         tags: normalizeStringArray(row.tags),
         folders: normalizeStringArray(row.folders),
         palettes: normalizePalettes(row.palettes)

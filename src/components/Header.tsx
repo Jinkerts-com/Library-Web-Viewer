@@ -2,6 +2,10 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '@nanostores/react';
 import {
     filtersStore,
+    sidebarOpenStore,
+    clearActiveFilters,
+    toggleShape,
+    toggleType,
     layoutStore,
     themeStore,
     toggleTheme,
@@ -68,6 +72,16 @@ export default function Header() {
 
     // Only one filter popover is open at a time (tags, colors, shape, types)
     const isMobile = useIsMobile();
+    const [isCompactHeader, setIsCompactHeader] = useState(false);
+    useEffect(() => {
+        if (typeof window === 'undefined' || !window.matchMedia) return;
+        const mq = window.matchMedia('(max-width: 1279px)');
+        const update = () => setIsCompactHeader(mq.matches);
+        update();
+        mq.addEventListener('change', update);
+        return () => mq.removeEventListener('change', update);
+    }, []);
+    const showFacetsInSecondRow = isMobile || isCompactHeader;
     const [openFacet, setOpenFacet] = useState<'shape' | 'types' | null>(null);
     const setFacetOpen = (which: 'shape' | 'types') => (open: boolean) => {
         setOpenFacet(open ? which : null);
@@ -99,14 +113,47 @@ export default function Header() {
         };
     }, []);
 
+    const sidebarOpen = useStore(sidebarOpenStore);
+    const [searchDraft, setSearchDraft] = useState(filters.search);
+    useEffect(() => {
+        setSearchDraft(filters.search);
+    }, [filters.search, filters.specialFilter, filters.randomSeed]);
+
+    useEffect(() => {
+        if (searchDraft === filters.search) return;
+        const timer = setTimeout(() => setSearch(searchDraft), 200);
+        return () => clearTimeout(timer);
+    }, [searchDraft, filters.search]);
+
+    const clearSearch = () => {
+        setSearchDraft('');
+        setSearch('');
+    };
+    const chips: { label: string; remove: () => void }[] = [];
+    if (filters.search) chips.push({ label: `Search: ${filters.search}`, remove: clearSearch });
+    if (filters.color) chips.push({ label: `Color: ${filters.color}`, remove: () => filtersStore.setKey('color', null) });
+    function addChips<T extends string>(kind: string, values: T[], toggle: (value: T) => void) {
+        for (const value of values) {
+            chips.push({ label: `${kind}: ${value || 'No extension'}`, remove: () => toggle(value) });
+        }
+    }
+    addChips('Tag', filters.includedTags, toggleTag);
+    addChips('Excluded tag', filters.excludedTags, toggleTag);
+    addChips('Shape', filters.includedShapes, toggleShape);
+    addChips('Excluded shape', filters.excludedShapes, toggleShape);
+    addChips('Type', filters.includedTypes, toggleType);
+    addChips('Excluded type', filters.excludedTypes, toggleType);
+
     return (
         <header className="w-full bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-700 box-border z-20 sticky top-0">
         <div className="w-full h-16 flex items-center px-4 gap-4 box-border justify-between">
             {/* Left: Breadcrumbs */}
             <div className="flex items-center gap-2">
-                <button
+                <button type="button"
                     className="md:hidden p-2 -ml-2 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md"
                     onClick={() => toggleSidebar()}
+                    aria-expanded={sidebarOpen}
+                    aria-controls="library-sidebar"
                     title="Toggle Sidebar"
                     aria-label="Toggle sidebar"
                 >
@@ -137,11 +184,11 @@ export default function Header() {
             </div>
 
             {/* Center: Search & Filters */}
-            <div className="flex items-center gap-4 flex-1 justify-center max-w-3xl">
+            <div className="flex items-center gap-1.5 lg:gap-2.5 flex-1 min-w-0 justify-center mx-2 lg:mx-4">
                 {/* Icons Bar */}
-                <div className="flex items-center gap-2 mr-4">
+                <div className="flex items-center gap-1.5 lg:gap-2.5 shrink-0">
                     <div className="relative" ref={colorPopoverRef}>
-                        <button
+                        <button type="button"
                             className={`p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md text-zinc-600 dark:text-zinc-300 ${isColorPopoverOpen || filters.color ? 'bg-zinc-200 dark:bg-zinc-800' : ''}`}
                             title="Colors"
                             aria-label="Filter by color"
@@ -156,7 +203,7 @@ export default function Header() {
                         </button>
 
                         {isColorPopoverOpen && (
-                            <div className="absolute top-12 left-0 z-50">
+                            <div className="fixed top-16 left-2 md:absolute md:top-12 md:left-0 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl shadow-xl z-50">
                                 <LibraryColorPicker
                                     currentColor={filters.color}
                                     accuracy={filters.colorAccuracy}
@@ -173,15 +220,32 @@ export default function Header() {
                     </div>
 
                     <div className="relative" ref={popoverRef}>
-                        <button
-                            className={`p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md text-zinc-600 dark:text-zinc-300 ${isTagPopoverOpen ? 'bg-zinc-200 dark:bg-zinc-800 text-blue-500' : ''}`}
-                            title="Tags"
-                            aria-label="Filter by tags"
-                            aria-expanded={isTagPopoverOpen}
-                            onClick={() => { setOpenFacet(null); setIsColorPopoverOpen(false); setIsTagPopoverOpen(!isTagPopoverOpen); }}
-                        >
-                            <TagIcon />
-                        </button>
+                        {(() => {
+                            const activeTagCount = filters.includedTags.length + filters.excludedTags.length;
+                            const hasTagFilter = activeTagCount > 0;
+                            return (
+                                <button type="button"
+                                    className={`relative p-2 rounded-md transition-colors flex items-center gap-1 ${
+                                        isTagPopoverOpen
+                                            ? 'bg-zinc-200 dark:bg-zinc-800 text-blue-500'
+                                            : hasTagFilter
+                                                ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50'
+                                                : 'hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                                    }`}
+                                    title={hasTagFilter ? `Tags (${activeTagCount} active)` : 'Tags'}
+                                    aria-label={hasTagFilter ? `Filter by tags (${activeTagCount} active)` : 'Filter by tags'}
+                                    aria-expanded={isTagPopoverOpen}
+                                    onClick={() => { setOpenFacet(null); setIsColorPopoverOpen(false); setIsTagPopoverOpen(!isTagPopoverOpen); }}
+                                >
+                                    <TagIcon />
+                                    {hasTagFilter && (
+                                        <span className="text-[11px] font-semibold leading-none bg-blue-500 text-white rounded-full px-1.5 py-0.5 min-w-[1.1rem] text-center">
+                                            {activeTagCount}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })()}
 
                         {/* Tag Popover (Eagle-style: category pane + tag list) */}
                         {isTagPopoverOpen && (() => {
@@ -237,12 +301,12 @@ export default function Header() {
 
                             return (
                                 <div
-                                    className="absolute top-12 left-0 w-[520px] max-w-[calc(100vw-2rem)] h-[420px] max-h-[70vh] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-xl rounded-lg flex flex-col z-50 overflow-hidden"
+                                    className="fixed top-16 inset-x-0 md:left-64 mx-auto xl:absolute xl:top-12 xl:left-0 xl:right-auto w-[520px] max-w-[calc(100vw-2rem)] md:max-w-[calc(100vw-18rem)] h-[420px] max-h-[calc(100dvh-5rem)] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-xl rounded-lg flex flex-col z-50 overflow-hidden"
                                     onKeyDown={(e) => { if (e.key === 'Escape') setIsTagPopoverOpen(false); }}
                                 >
                                     {/* Search + rule toggle */}
                                     <div className="flex items-center gap-2 p-2 border-b border-zinc-200 dark:border-zinc-700">
-                                        <div className="flex-1 relative">
+                                        <div className="flex-1 min-w-0 relative">
                                             <svg className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                             <input
                                                 type="text"
@@ -255,7 +319,7 @@ export default function Header() {
                                             />
                                         </div>
                                         <span className="text-xs text-zinc-500 shrink-0">Rule:</span>
-                                        <button
+                                        <button type="button"
                                             className={`p-1.5 rounded ${filters.tagRule === 'all' ? 'bg-zinc-200 dark:bg-zinc-700 text-blue-500' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
                                             onClick={() => filtersStore.setKey('tagRule', 'all')}
                                             title="Match all selected tags"
@@ -264,7 +328,7 @@ export default function Header() {
                                         >
                                             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="3" y="3" width="13" height="13" rx="2" /><rect x="8" y="8" width="13" height="13" rx="2" /><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" stroke="none" /></svg>
                                         </button>
-                                        <button
+                                        <button type="button"
                                             className={`p-1.5 rounded ${filters.tagRule === 'any' ? 'bg-zinc-200 dark:bg-zinc-700 text-blue-500' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
                                             onClick={() => filtersStore.setKey('tagRule', 'any')}
                                             title="Match any selected tag"
@@ -277,11 +341,11 @@ export default function Header() {
 
                                     {/* Category pane + tag list */}
                                     <div className="flex flex-1 min-h-0">
-                                        <div className="w-40 shrink-0 border-r border-zinc-200 dark:border-zinc-700 overflow-y-auto p-1.5 space-y-0.5">
+                                        <div className="w-2/5 sm:w-40 shrink-0 border-r border-zinc-200 dark:border-zinc-700 overflow-y-auto p-1.5 space-y-0.5">
                                             {categories.map(cat => (
-                                                <div
+                                                <button type="button" aria-pressed={activeTagCategory === cat.id}
                                                     key={cat.id}
-                                                    className={`flex items-center justify-between px-2.5 py-1.5 rounded cursor-pointer text-sm ${activeTagCategory === cat.id ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
+                                                    className={`w-full text-left flex items-center justify-between px-2.5 py-1.5 rounded cursor-pointer text-sm ${activeTagCategory === cat.id ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
                                                     onClick={() => setActiveTagCategory(cat.id)}
                                                 >
                                                     <span className="flex items-center gap-1.5 truncate font-medium">
@@ -289,11 +353,11 @@ export default function Header() {
                                                         <span className="truncate">{cat.name}</span>
                                                     </span>
                                                     <span className={`text-xs ml-2 shrink-0 ${activeTagCategory === cat.id ? 'text-white/70' : 'text-zinc-400'}`}>{cat.count}</span>
-                                                </div>
+                                                </button>
                                             ))}
                                         </div>
 
-                                        <div className="flex-1 flex flex-col min-h-0">
+                                        <div className="flex-1 min-w-0 flex flex-col min-h-0">
                                             <div className="flex-1 overflow-y-auto p-1.5">
                                                 {visibleTags.length === 0 ? (
                                                     <div className="h-full flex items-center justify-center text-sm text-zinc-400">No tags</div>
@@ -302,33 +366,37 @@ export default function Header() {
                                                     const isExcluded = filters.excludedTags.includes(tag);
 
                                                     return (
-                                                        <div
+                                                        <button type="button" aria-pressed={isIncluded || isExcluded}
+                                                            aria-label={isExcluded ? `Excluded tag ${tag}` : tag}
                                                             key={tag}
-                                                            className="flex items-center gap-2.5 px-2.5 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded cursor-pointer"
+                                                            className="w-full text-left flex items-center gap-2.5 px-2.5 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded cursor-pointer"
                                                             onClick={() => toggleTag(tag)}
                                                             onContextMenu={(e) => { e.preventDefault(); toggleTagExclude(tag); }}
                                                         >
-                                                            <div className={`w-4 h-4 shrink-0 border rounded flex items-center justify-center ${isIncluded ? 'bg-blue-500 border-blue-500' : isExcluded ? 'bg-red-500 border-red-500' : 'border-zinc-400'}`}>
+                                                            <span className={`w-4 h-4 shrink-0 border rounded flex items-center justify-center ${isIncluded ? 'bg-blue-500 border-blue-500' : isExcluded ? 'bg-red-500 border-red-500' : 'border-zinc-400'}`}>
                                                                 {isIncluded && <svg className="w-3 h-3 text-white fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>}
                                                                 {isExcluded && <svg className="w-3 h-3 text-white fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>}
-                                                            </div>
+                                                            </span>
                                                             <svg className="w-4 h-4 text-blue-500 shrink-0" style={tagColorMap.has(tag) ? { color: tagColorMap.get(tag) } : undefined} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" /></svg>
                                                             <span className={`text-sm flex-1 truncate ${isExcluded ? 'text-zinc-400 line-through' : 'text-zinc-700 dark:text-zinc-300'}`}>{tag}</span>
                                                             <span className="text-xs text-zinc-400 shrink-0">{countOf(tag)}</span>
-                                                        </div>
+                                                        </button>
                                                     );
                                                 })}
                                             </div>
 
                                             <div className="border-t border-zinc-200 dark:border-zinc-700 px-3 py-2">
-                                                <label className="flex items-center gap-2 cursor-pointer text-sm text-zinc-700 dark:text-zinc-300 select-none">
+                                                <label className={`flex items-center gap-2.5 text-sm text-zinc-700 dark:text-zinc-300 select-none ${visibleTags.length === 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
                                                     <input
                                                         type="checkbox"
                                                         checked={allSelected}
                                                         onChange={toggleSelectAll}
                                                         disabled={visibleTags.length === 0}
-                                                        className="accent-blue-500 w-4 h-4"
+                                                        className="sr-only peer"
                                                     />
+                                                    <span className={`w-4 h-4 shrink-0 border rounded flex items-center justify-center peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 ${allSelected ? 'bg-blue-500 border-blue-500' : 'border-zinc-400 dark:border-zinc-500 bg-transparent'}`}>
+                                                        {allSelected && <svg className="w-3 h-3 text-white fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>}
+                                                    </span>
                                                     Select all
                                                 </label>
                                             </div>
@@ -349,17 +417,17 @@ export default function Header() {
                     </div>
                 </div>
 
-                {/* Shape / Types chips (desktop; below md they live in the second row) */}
-                {!isMobile && <div className="flex items-center gap-2 mr-2">{facetChips}</div>}
+                {/* Shape / Types chips (desktop xl+; below xl they live in the second row) */}
+                {!showFacetsInSecondRow && <div className="flex items-center gap-1.5 lg:gap-2.5 shrink-0">{facetChips}</div>}
 
                 {/* Search Bar */}
-                <div className="flex-1 relative">
+                <div className="flex-1 min-w-[7rem] max-w-lg relative">
                     <input
                         type="text"
                         placeholder="Search..."
                         className="w-full py-1.5 pl-9 pr-4 bg-zinc-100 dark:bg-zinc-800 border-none rounded-md text-zinc-800 dark:text-zinc-100 focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-zinc-950 transition-colors"
-                        value={filters.search}
-                        onChange={(e) => setSearch(e.target.value)}
+                        value={searchDraft}
+                        onChange={(e) => setSearchDraft(e.target.value)}
                         aria-label="Search library"
                     />
                     <svg className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
@@ -369,11 +437,11 @@ export default function Header() {
             {/* Right: Controls */}
             <div className="flex items-center gap-2 md:gap-3">
 
-                {/* Desktop Controls (Hidden on Mobile) */}
-                <div className="hidden md:flex items-center gap-3">
+                {/* Desktop Controls (Hidden below xl so tablet headers never crowd) */}
+                <div className="hidden xl:flex items-center gap-3">
                     {/* Layout Toggle */}
                     <div className="flex bg-zinc-100 dark:bg-zinc-800 rounded p-0.5">
-                        <button
+                        <button type="button"
                             className={`p-1.5 rounded ${layout === 'masonry' ? 'bg-white dark:bg-zinc-800 shadow-sm text-blue-500' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400'}`}
                             onClick={() => setLayout('masonry')}
                             title="Waterfall"
@@ -382,7 +450,7 @@ export default function Header() {
                         >
                             <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6v12H3zm8 0h6v6h-6zm0 8h6v4h-6zm8-8h6v4h-6zm0 6h6v6h-6z" opacity="1" /></svg>
                         </button>
-                        <button
+                        <button type="button"
                             className={`p-1.5 rounded ${layout === 'justified' ? 'bg-white dark:bg-zinc-800 shadow-sm text-blue-500' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400'}`}
                             onClick={() => setLayout('justified')}
                             title="Justified"
@@ -391,7 +459,7 @@ export default function Header() {
                         >
                             <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v4H3zm0 6h8v4H3zm10 0h8v4h-8zm-10 6h18v4H3z" /></svg>
                         </button>
-                        <button
+                        <button type="button"
                             className={`p-1.5 rounded ${layout === 'grid' ? 'bg-white dark:bg-zinc-800 shadow-sm text-blue-500' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400'}`}
                             onClick={() => setLayout('grid')}
                             title="Grid"
@@ -403,19 +471,37 @@ export default function Header() {
                     </div>
 
                     {/* Zoom Slider */}
-                    <div className="flex items-center gap-2 group mx-2">
-                        <svg className="w-3.5 h-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                    <div className="flex items-center gap-1.5 group mx-2">
+                        <button
+                            type="button"
+                            onClick={() => setZoom(zoom - 25)}
+                            disabled={zoom <= 50}
+                            className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            title="Zoom out"
+                            aria-label="Zoom out"
+                        >
+                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                        </button>
                         <input
                             type="range"
                             min="50"
-                            max="350"
+                            max="600"
                             value={zoom}
                             onChange={(e) => setZoom(parseInt(e.target.value))}
                             className="w-24 h-1 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
                             title="Zoom"
                             aria-label="Thumbnail size"
                         />
-                        <svg className="w-3.5 h-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                        <button
+                            type="button"
+                            onClick={() => setZoom(zoom + 25)}
+                            disabled={zoom >= 600}
+                            className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            title="Zoom in"
+                            aria-label="Zoom in"
+                        >
+                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                        </button>
                     </div>
 
                     {/* Sort */}
@@ -435,7 +521,7 @@ export default function Header() {
                         <option className="dark:bg-zinc-900" value="duration">Duration</option>
                     </select>
 
-                    <button
+                    <button type="button"
                         onClick={() => setSortOrder(filters.sortOrder === 'asc' ? 'desc' : 'asc')}
                         className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded text-zinc-600 dark:text-zinc-300"
                         title={filters.sortOrder === 'asc' ? 'Ascending' : 'Descending'}
@@ -449,9 +535,9 @@ export default function Header() {
                     </button>
                 </div>
 
-                {/* Mobile View Options Trigger */}
-                <div className="md:hidden relative">
-                    <button
+                {/* Mobile / Tablet View Options Trigger */}
+                <div className="xl:hidden relative">
+                    <button type="button"
                         className={`p-2 rounded-md ${isViewOptionsOpen ? 'bg-zinc-200 dark:bg-zinc-800 text-blue-500' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
                         onClick={() => setIsViewOptionsOpen(!isViewOptionsOpen)}
                         title="View Options"
@@ -471,27 +557,45 @@ export default function Header() {
                                 <div>
                                     <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider block mb-2">Layout</span>
                                     <div className="flex bg-zinc-100 dark:bg-zinc-800 rounded p-1 w-full">
-                                        <button className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'masonry' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('masonry')}>Waterfall</button>
-                                        <button className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'justified' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('justified')}>Justified</button>
-                                        <button className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'grid' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('grid')}>Grid</button>
+                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'masonry' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('masonry')}>Waterfall</button>
+                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'justified' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('justified')}>Justified</button>
+                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'grid' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('grid')}>Grid</button>
                                     </div>
                                 </div>
 
                                 {/* Zoom Section */}
                                 <div>
                                     <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider block mb-2">Zoom</span>
-                                    <div className="flex items-center gap-3">
-                                        <svg className="w-4 h-4 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setZoom(zoom - 25)}
+                                            disabled={zoom <= 50}
+                                            className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                            title="Zoom out"
+                                            aria-label="Zoom out"
+                                        >
+                                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                        </button>
                                         <input
                                             type="range"
                                             min="50"
-                                            max="350"
+                                            max="600"
                                             value={zoom}
                                             onChange={(e) => setZoom(parseInt(e.target.value))}
                                             className="flex-1 h-1.5 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
                                             aria-label="Thumbnail size"
                                         />
-                                        <svg className="w-4 h-4 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                        <button
+                                            type="button"
+                                            onClick={() => setZoom(zoom + 25)}
+                                            disabled={zoom >= 600}
+                                            className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                            title="Zoom in"
+                                            aria-label="Zoom in"
+                                        >
+                                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                        </button>
                                     </div>
                                 </div>
 
@@ -514,7 +618,7 @@ export default function Header() {
                                             <option value="star">Rating</option>
                                             <option value="duration">Duration</option>
                                         </select>
-                                        <button
+                                        <button type="button"
                                             onClick={() => setSortOrder(filters.sortOrder === 'asc' ? 'desc' : 'asc')}
                                             className="p-1.5 bg-zinc-100 dark:bg-zinc-800 rounded text-zinc-600 dark:text-zinc-300"
                                             aria-label={filters.sortOrder === 'asc' ? 'Sort ascending' : 'Sort descending'}
@@ -532,13 +636,13 @@ export default function Header() {
                                 <div>
                                     <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider block mb-2">Theme</span>
                                     <div className="flex bg-zinc-100 dark:bg-zinc-800 rounded p-1 w-full">
-                                        <button
+                                        <button type="button"
                                             className={`flex-1 py-1.5 rounded text-xs font-medium ${theme === 'light' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`}
                                             onClick={() => theme !== 'light' && toggleTheme()}
                                         >
                                             Light
                                         </button>
-                                        <button
+                                        <button type="button"
                                             className={`flex-1 py-1.5 rounded text-xs font-medium ${theme === 'dark' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`}
                                             onClick={() => theme !== 'dark' && toggleTheme()}
                                         >
@@ -553,11 +657,25 @@ export default function Header() {
             </div>
         </div>
 
-        {/* Second filter row below md: chips scroll horizontally; their popovers are
+        {/* Second filter row below xl: chips scroll horizontally; their popovers are
             fixed-position so this scroller cannot clip them */}
-        {isMobile && (
+        {showFacetsInSecondRow && (
             <div className="flex items-center gap-2 px-4 pb-2 overflow-x-auto" role="group" aria-label="Shape and type filters">
                 {facetChips}
+            </div>
+        )}
+        {chips.length > 0 && (
+            <div role="group" aria-label="Active filters" className="flex items-center gap-2 px-4 pb-2 text-xs">
+                <button type="button" className="shrink-0 text-blue-600 dark:text-blue-400 hover:underline"
+                    onClick={() => { setSearchDraft(''); clearActiveFilters(); }}>Clear filters</button>
+                <div className="flex gap-1.5 overflow-x-auto p-1">
+                    {chips.map(({ label, remove }) => (
+                        <button type="button" key={label} aria-label={`Remove ${label}`} title={label} onClick={remove}
+                            className="flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-zinc-700">
+                            <span className="max-w-44 truncate">{label}</span><span aria-hidden="true">&times;</span>
+                        </button>
+                    ))}
+                </div>
             </div>
         )}
         </header>
