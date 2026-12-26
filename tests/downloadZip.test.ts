@@ -222,7 +222,9 @@ describe('POST /api/download-zip', () => {
         for (const body of bad) expect((await post(handler, body)).status).toBe(400);
         expect((await post(handler, { ids: ['a'] }, { 'content-type': 'text/plain' })).status).toBe(400);
         const max = ['a', ...Array.from({ length: 199 }, (_, i) => `i${i}`)];
-        expect((await post(handler, { ids: max })).status).toBe(200);
+        const maxRes = await post(handler, { ids: max });
+        expect(maxRes.status).toBe(200);
+        await maxRes.body?.cancel();
     });
 
     test('413 on an oversized body, with or without a truthful Content-Length', async () => {
