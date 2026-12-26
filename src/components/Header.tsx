@@ -24,9 +24,10 @@ import {
 } from '../stores/libraryStore';
 
 import LibraryColorPicker from './LibraryColorPicker';
+import ShortcutHelpModal from './ShortcutHelpModal';
+import StarFilter, { ratingLabels } from './StarFilter';
 import ShapeFilter from './ShapeFilter';
 import TypeFilter from './TypeFilter';
-import { useIsMobile } from './FacetFilterPopover';
 import TagFilterPopover from './TagFilterPopover';
 import { buildBreadcrumbs } from '../lib/folderPaths';
 
@@ -65,20 +66,9 @@ export default function Header() {
     const popoverRef = useRef<HTMLDivElement>(null);
     const colorPopoverRef = useRef<HTMLDivElement>(null);
 
-    // Only one filter popover is open at a time (tags, colors, shape, types)
-    const isMobile = useIsMobile();
-    const [isCompactHeader, setIsCompactHeader] = useState(false);
-    useEffect(() => {
-        if (typeof window === 'undefined' || !window.matchMedia) return;
-        const mq = window.matchMedia('(max-width: 1279px)');
-        const update = () => setIsCompactHeader(mq.matches);
-        update();
-        mq.addEventListener('change', update);
-        return () => mq.removeEventListener('change', update);
-    }, []);
-    const showFacetsInSecondRow = isMobile || isCompactHeader;
-    const [openFacet, setOpenFacet] = useState<'shape' | 'types' | null>(null);
-    const setFacetOpen = (which: 'shape' | 'types') => (open: boolean) => {
+    const [filterBarOpen, setFilterBarOpen] = useState(true);
+    const [openFacet, setOpenFacet] = useState<'shape' | 'types' | 'star' | null>(null);
+    const setFacetOpen = (which: 'shape' | 'types' | 'star') => (open: boolean) => {
         setOpenFacet(open ? which : null);
         if (open) {
             setIsTagPopoverOpen(false);
@@ -88,6 +78,7 @@ export default function Header() {
     const facetChips = (
         <>
             <ShapeFilter open={openFacet === 'shape'} onOpenChange={setFacetOpen('shape')} />
+            <StarFilter open={openFacet === 'star'} onOpenChange={setFacetOpen('star')} />
             <TypeFilter open={openFacet === 'types'} onOpenChange={setFacetOpen('types')} />
         </>
     );
@@ -109,6 +100,32 @@ export default function Header() {
     }, []);
 
     const sidebarOpen = useStore(sidebarOpenStore);
+    const searchRef = useRef<HTMLInputElement>(null);
+    const [helpOpen, setHelpOpen] = useState(false);
+    useEffect(() => {
+        const handleShortcut = (event: KeyboardEvent) => {
+            if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+            if (event.key === 'Escape' && isColorPopoverOpen) {
+                setIsColorPopoverOpen(false);
+                colorPopoverRef.current?.querySelector('button')?.focus();
+                return;
+            }
+            if (event.key !== '/' && event.key !== '?') return;
+            const target = event.target;
+            if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
+            if (document.querySelector('dialog[open]')) return;
+            event.preventDefault();
+            setOpenFacet(null);
+            setIsTagPopoverOpen(false);
+            setIsColorPopoverOpen(false);
+            setIsViewOptionsOpen(false);
+            if (event.key === '?') setHelpOpen(true);
+            else if (!document.querySelector('[aria-modal="true"]')) searchRef.current?.focus();
+        };
+        window.addEventListener('keydown', handleShortcut);
+        return () => window.removeEventListener('keydown', handleShortcut);
+    }, [isColorPopoverOpen]);
+
     const [searchDraft, setSearchDraft] = useState(filters.search);
     useEffect(() => {
         setSearchDraft(filters.search);
@@ -126,6 +143,7 @@ export default function Header() {
     };
     const chips: { label: string; remove: () => void }[] = [];
     if (filters.search) chips.push({ label: `Search: ${filters.search}`, remove: clearSearch });
+    if (filters.star) chips.push({ label: `Rating: ${ratingLabels[filters.star]}`, remove: () => filtersStore.setKey('star', null) });
     if (filters.color) chips.push({ label: `Color: ${filters.color}`, remove: () => filtersStore.setKey('color', null) });
     function addChips<T extends string>(kind: string, values: T[], toggle: (value: T) => void) {
         for (const value of values) {
@@ -141,9 +159,9 @@ export default function Header() {
 
     return (
         <header className="w-full bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-700 box-border z-20 sticky top-0">
-        <div className="w-full h-16 flex items-center px-4 gap-4 box-border justify-between">
+        <div className="w-full h-14 flex items-center px-2 md:px-4 gap-1 md:gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)]">
             {/* Left: Breadcrumbs */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-1 min-w-0 items-center gap-1">
                 <button type="button"
                     className="md:hidden p-2 -ml-2 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md"
                     onClick={() => toggleSidebar()}
@@ -154,11 +172,11 @@ export default function Header() {
                 >
                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
                 </button>
-                <nav aria-label="Breadcrumb" className="hidden md:block min-w-0">
-                    <ol className="flex items-center gap-1 text-xl font-bold text-zinc-800 dark:text-zinc-100 min-w-0">
+                <nav aria-label="Breadcrumb" className="min-w-0">
+                    <ol className="flex items-center gap-1 text-sm md:text-base font-semibold text-zinc-800 dark:text-zinc-100 min-w-0">
                         {crumbs.map((crumb, i) => (
-                            <li key={crumb.key} className="flex items-center gap-1 min-w-0">
-                                {i > 0 && <span className="text-zinc-400 font-normal" aria-hidden="true">/</span>}
+                            <li key={crumb.key} className="hidden sm:flex last:flex items-center gap-1 min-w-0">
+                                {i > 0 && <span className="hidden sm:inline text-zinc-400 font-normal" aria-hidden="true">/</span>}
                                 {crumb.navigable ? (
                                     <button
                                         type="button"
@@ -178,72 +196,42 @@ export default function Header() {
                 </nav>
             </div>
 
-            {/* Center: Search & Filters */}
-            <div className="flex items-center gap-1.5 lg:gap-2.5 flex-1 min-w-0 justify-center mx-2 lg:mx-4">
-                {/* Icons Bar */}
-                <div className="flex items-center gap-1.5 lg:gap-2.5 shrink-0">
-                    <div className="relative" ref={colorPopoverRef}>
-                        <button type="button"
-                            className={`p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md text-zinc-600 dark:text-zinc-300 ${isColorPopoverOpen || filters.color ? 'bg-zinc-200 dark:bg-zinc-800' : ''}`}
-                            title="Colors"
-                            aria-label="Filter by color"
-                            aria-expanded={isColorPopoverOpen}
-                            onClick={() => { setOpenFacet(null); setIsTagPopoverOpen(false); setIsColorPopoverOpen(!isColorPopoverOpen); }}
-                        >
-                            {filters.color ? (
-                                <span className="w-5 h-5 rounded-full inline-block border border-zinc-300 dark:border-zinc-700" style={{ backgroundColor: filters.color }}></span>
-                            ) : (
-                                <ColorPaletteIcon />
-                            )}
-                        </button>
-
-                        {isColorPopoverOpen && (
-                            <div className="fixed top-16 left-2 md:absolute md:top-12 md:left-0 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-xl shadow-xl z-50">
-                                <LibraryColorPicker
-                                    currentColor={filters.color}
-                                    accuracy={filters.colorAccuracy}
-                                    onSelect={(hex) => {
-                                        filtersStore.setKey('color', hex);
-                                        if (hex) addRecentColor(hex);
-                                    }}
-                                    onAccuracyChange={(acc) => {
-                                        filtersStore.setKey('colorAccuracy', acc);
-                                    }}
-                                />
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="relative" ref={popoverRef}>
-                        <TagFilterPopover open={isTagPopoverOpen} onOpenChange={open => {
-                            if (open) {
-                                setOpenFacet(null);
-                                setIsColorPopoverOpen(false);
-                            }
-                            setIsTagPopoverOpen(open);
-                        }} />
-                    </div>
-                </div>
-
-                {/* Shape / Types chips (desktop xl+; below xl they live in the second row) */}
-                {!showFacetsInSecondRow && <div className="flex items-center gap-1.5 lg:gap-2.5 shrink-0">{facetChips}</div>}
-
-                {/* Search Bar */}
-                <div className="flex-1 min-w-[7rem] max-w-lg relative">
-                    <input
-                        type="text"
-                        placeholder="Search..."
-                        className="w-full py-1.5 pl-9 pr-4 bg-zinc-100 dark:bg-zinc-800 border-none rounded-md text-zinc-800 dark:text-zinc-100 focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-zinc-950 transition-colors"
-                        value={searchDraft}
-                        onChange={(e) => setSearchDraft(e.target.value)}
-                        aria-label="Search library"
-                    />
-                    <svg className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-                </div>
+            {/* Zoom Slider */}
+            <div className="hidden lg:flex shrink-0 items-center gap-1.5">
+                <button
+                    type="button"
+                    onClick={() => setZoom(zoom - 25)}
+                    disabled={zoom <= 50}
+                    className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    title="Zoom out"
+                    aria-label="Zoom out"
+                >
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                </button>
+                <input
+                    type="range"
+                    min="50"
+                    max="600"
+                    value={zoom}
+                    onChange={(e) => setZoom(parseInt(e.target.value))}
+                    className="w-24 h-1 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                    title="Zoom"
+                    aria-label="Thumbnail size"
+                />
+                <button
+                    type="button"
+                    onClick={() => setZoom(zoom + 25)}
+                    disabled={zoom >= 600}
+                    className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    title="Zoom in"
+                    aria-label="Zoom in"
+                >
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                </button>
             </div>
 
             {/* Right: Controls */}
-            <div className="flex items-center gap-2 md:gap-3">
+            <div className="flex items-center justify-end gap-1 md:gap-2">
 
                 {/* Desktop Controls (Hidden below xl so tablet headers never crowd) */}
                 <div className="hidden xl:flex items-center gap-3">
@@ -278,40 +266,6 @@ export default function Header() {
                         </button>
                     </div>
 
-                    {/* Zoom Slider */}
-                    <div className="flex items-center gap-1.5 group mx-2">
-                        <button
-                            type="button"
-                            onClick={() => setZoom(zoom - 25)}
-                            disabled={zoom <= 50}
-                            className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                            title="Zoom out"
-                            aria-label="Zoom out"
-                        >
-                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                        </button>
-                        <input
-                            type="range"
-                            min="50"
-                            max="600"
-                            value={zoom}
-                            onChange={(e) => setZoom(parseInt(e.target.value))}
-                            className="w-24 h-1 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
-                            title="Zoom"
-                            aria-label="Thumbnail size"
-                        />
-                        <button
-                            type="button"
-                            onClick={() => setZoom(zoom + 25)}
-                            disabled={zoom >= 600}
-                            className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                            title="Zoom in"
-                            aria-label="Zoom in"
-                        >
-                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                        </button>
-                    </div>
-
                     {/* Sort */}
                     <select
                         value={filters.sortBy}
@@ -341,6 +295,42 @@ export default function Header() {
                             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 4h18M5 10l7 7 7-7" /></svg>
                         )}
                     </button>
+                </div>
+
+                <button type="button" aria-label="Toggle filter bar" title="Toggle filter bar"
+                    aria-controls="library-filters" aria-expanded={filterBarOpen}
+                    className={`p-2 rounded-md ${filterBarOpen || chips.length
+                        ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
+                    onClick={() => {
+                        setOpenFacet(null);
+                        setIsColorPopoverOpen(false);
+                        setIsTagPopoverOpen(false);
+                        setFilterBarOpen(open => !open);
+                    }}
+                >
+                    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M3 4h18l-7 9v6l-4 2v-8z" />
+                    </svg>
+                </button>
+
+                {/* Search Bar */}
+                <div className="w-[38vw] sm:w-48 2xl:w-56 relative">
+                    <input
+                        type="text"
+                        ref={searchRef}
+                        aria-keyshortcuts="/"
+                        placeholder="Search..."
+                        className="w-full py-1.5 text-sm pl-8 pr-8 bg-zinc-100 dark:bg-zinc-800 border-none rounded-md text-zinc-800 dark:text-zinc-100 focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-zinc-950 transition-colors"
+                        value={searchDraft}
+                        onChange={(e) => setSearchDraft(e.target.value)}
+                        aria-label="Search library"
+                    />
+                    <button type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"
+                        onClick={() => setHelpOpen(true)}
+                        className="absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 rounded text-sm font-semibold text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700">?</button>
+                    {helpOpen && <ShortcutHelpModal onClose={() => setHelpOpen(false)} />}
+                    <svg className="w-4 h-4 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                 </div>
 
                 {/* Mobile / Tablet View Options Trigger */}
@@ -467,13 +457,54 @@ export default function Header() {
             </div>
         </div>
 
-        {/* Second filter row below xl: chips scroll horizontally; their popovers are
-            fixed-position so this scroller cannot clip them */}
-        {showFacetsInSecondRow && (
-            <div className="flex items-center gap-2 px-4 pb-2 overflow-x-auto" role="group" aria-label="Shape and type filters">
+        <div id="library-filters" role="group" aria-label="Library filters" hidden={!filterBarOpen}>
+            <div className="flex items-center gap-1 px-2 md:px-4 py-1 overflow-x-auto lg:overflow-visible border-t border-zinc-100 dark:border-zinc-800">
+                <div className="relative shrink-0" ref={colorPopoverRef}>
+                    <button type="button"
+                        className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md text-zinc-600 dark:text-zinc-300 ${isColorPopoverOpen || filters.color ? 'bg-zinc-200 dark:bg-zinc-800' : ''}`}
+                        title="Colors"
+                        aria-label="Filter by color"
+                        aria-expanded={isColorPopoverOpen}
+                        onClick={() => { setOpenFacet(null); setIsTagPopoverOpen(false); setIsColorPopoverOpen(!isColorPopoverOpen); }}
+                    >
+                        {filters.color ? (
+                            <span className="w-5 h-5 rounded-full inline-block border border-zinc-300 dark:border-zinc-700" style={{ backgroundColor: filters.color }}></span>
+                        ) : (
+                            <ColorPaletteIcon />
+                        )}
+                        Color
+                    </button>
+
+                    {isColorPopoverOpen && (
+                        <div className="fixed top-24 left-2 md:left-64 lg:absolute lg:top-10 lg:left-0 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-xl shadow-xl z-50">
+                            <LibraryColorPicker
+                                currentColor={filters.color}
+                                accuracy={filters.colorAccuracy}
+                                onSelect={(hex) => {
+                                    filtersStore.setKey('color', hex);
+                                    if (hex) addRecentColor(hex);
+                                }}
+                                onAccuracyChange={(acc) => {
+                                    filtersStore.setKey('colorAccuracy', acc);
+                                }}
+                            />
+                        </div>
+                    )}
+                </div>
+
+                <div ref={popoverRef}
+                    className="relative shrink-0 [&>button]:text-sm [&>button]:font-medium [&>button]:gap-1.5 [&>button]:after:content-['Tags'] [&>button>span]:order-last [&>div]:top-24 xl:[&>div]:top-10 [&>div]:max-h-[calc(100dvh-7rem)]">
+                    <TagFilterPopover open={isTagPopoverOpen} onOpenChange={open => {
+                        if (open) {
+                            setOpenFacet(null);
+                            setIsColorPopoverOpen(false);
+                        }
+                        setIsTagPopoverOpen(open);
+                    }} />
+                </div>
                 {facetChips}
             </div>
-        )}
+        </div>
         {chips.length > 0 && (
             <div role="group" aria-label="Active filters" className="flex items-center gap-2 px-4 pb-2 text-xs">
                 <button type="button" className="shrink-0 text-blue-600 dark:text-blue-400 hover:underline"

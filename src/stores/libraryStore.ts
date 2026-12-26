@@ -31,6 +31,7 @@ export interface FilterState {
     includedTags: string[];
     excludedTags: string[];
     tagRule: 'all' | 'any';
+    star?: 'unrated' | '1+' | '2+' | '3+' | '4+' | '5' | null;
     color: string | null;
     colorAccuracy: number;
     sortBy: SortBy;
@@ -71,12 +72,13 @@ export const zoomLevelStore = atom<number>(200); // Pixels, e.g. 50 to 600
 export const recentColorsStore = atom<string[]>([]); // Array of hex codes
 
 // Filter Map
-export const filtersStore = map<FilterState & { randomSeed: string | null }>({
+export const filtersStore = map<Required<FilterState>>({
     search: '',
     folderId: null,
     includedTags: [],
     excludedTags: [],
     tagRule: 'all',
+    star: null,
     color: null,
     colorAccuracy: 60, // Default threshold
     sortBy: 'modificationTime',
@@ -288,6 +290,7 @@ function resetFilters(view: Partial<Pick<FilterState, 'folderId' | 'specialFilte
         includedTags: [],
         excludedTags: [],
         tagRule: 'all',
+        star: null,
         color: null,
         colorAccuracy: 60,
         includedShapes: [],
