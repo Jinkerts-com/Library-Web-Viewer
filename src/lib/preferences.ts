@@ -13,7 +13,7 @@ interface ReadableStorage { getItem(key: string): string | null }
 const LAYOUTS: readonly string[] = ['masonry', 'justified', 'grid'];
 
 export function clampZoom(value: number): number {
-    return Math.min(350, Math.max(50, value));
+    return Math.min(600, Math.max(50, value));
 }
 
 function safeGet(storage: ReadableStorage | null | undefined, key: string): string | null {

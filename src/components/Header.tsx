@@ -72,6 +72,16 @@ export default function Header() {
 
     // Only one filter popover is open at a time (tags, colors, shape, types)
     const isMobile = useIsMobile();
+    const [isCompactHeader, setIsCompactHeader] = useState(false);
+    useEffect(() => {
+        if (typeof window === 'undefined' || !window.matchMedia) return;
+        const mq = window.matchMedia('(max-width: 1279px)');
+        const update = () => setIsCompactHeader(mq.matches);
+        update();
+        mq.addEventListener('change', update);
+        return () => mq.removeEventListener('change', update);
+    }, []);
+    const showFacetsInSecondRow = isMobile || isCompactHeader;
     const [openFacet, setOpenFacet] = useState<'shape' | 'types' | null>(null);
     const setFacetOpen = (which: 'shape' | 'types') => (open: boolean) => {
         setOpenFacet(open ? which : null);
@@ -174,9 +184,9 @@ export default function Header() {
             </div>
 
             {/* Center: Search & Filters */}
-            <div className="flex items-center gap-4 flex-1 min-w-0 justify-center max-w-3xl">
+            <div className="flex items-center gap-1.5 lg:gap-2.5 flex-1 min-w-0 justify-center mx-2 lg:mx-4">
                 {/* Icons Bar */}
-                <div className="flex items-center gap-2 mr-4">
+                <div className="flex items-center gap-1.5 lg:gap-2.5 shrink-0">
                     <div className="relative" ref={colorPopoverRef}>
                         <button type="button"
                             className={`p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md text-zinc-600 dark:text-zinc-300 ${isColorPopoverOpen || filters.color ? 'bg-zinc-200 dark:bg-zinc-800' : ''}`}
@@ -210,15 +220,32 @@ export default function Header() {
                     </div>
 
                     <div className="relative" ref={popoverRef}>
-                        <button type="button"
-                            className={`p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-md text-zinc-600 dark:text-zinc-300 ${isTagPopoverOpen ? 'bg-zinc-200 dark:bg-zinc-800 text-blue-500' : ''}`}
-                            title="Tags"
-                            aria-label="Filter by tags"
-                            aria-expanded={isTagPopoverOpen}
-                            onClick={() => { setOpenFacet(null); setIsColorPopoverOpen(false); setIsTagPopoverOpen(!isTagPopoverOpen); }}
-                        >
-                            <TagIcon />
-                        </button>
+                        {(() => {
+                            const activeTagCount = filters.includedTags.length + filters.excludedTags.length;
+                            const hasTagFilter = activeTagCount > 0;
+                            return (
+                                <button type="button"
+                                    className={`relative p-2 rounded-md transition-colors flex items-center gap-1 ${
+                                        isTagPopoverOpen
+                                            ? 'bg-zinc-200 dark:bg-zinc-800 text-blue-500'
+                                            : hasTagFilter
+                                                ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50'
+                                                : 'hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                                    }`}
+                                    title={hasTagFilter ? `Tags (${activeTagCount} active)` : 'Tags'}
+                                    aria-label={hasTagFilter ? `Filter by tags (${activeTagCount} active)` : 'Filter by tags'}
+                                    aria-expanded={isTagPopoverOpen}
+                                    onClick={() => { setOpenFacet(null); setIsColorPopoverOpen(false); setIsTagPopoverOpen(!isTagPopoverOpen); }}
+                                >
+                                    <TagIcon />
+                                    {hasTagFilter && (
+                                        <span className="text-[11px] font-semibold leading-none bg-blue-500 text-white rounded-full px-1.5 py-0.5 min-w-[1.1rem] text-center">
+                                            {activeTagCount}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })()}
 
                         {/* Tag Popover (Eagle-style: category pane + tag list) */}
                         {isTagPopoverOpen && (() => {
@@ -359,14 +386,17 @@ export default function Header() {
                                             </div>
 
                                             <div className="border-t border-zinc-200 dark:border-zinc-700 px-3 py-2">
-                                                <label className="flex items-center gap-2 cursor-pointer text-sm text-zinc-700 dark:text-zinc-300 select-none">
+                                                <label className={`flex items-center gap-2.5 text-sm text-zinc-700 dark:text-zinc-300 select-none ${visibleTags.length === 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
                                                     <input
                                                         type="checkbox"
                                                         checked={allSelected}
                                                         onChange={toggleSelectAll}
                                                         disabled={visibleTags.length === 0}
-                                                        className="accent-blue-500 w-4 h-4"
+                                                        className="sr-only peer"
                                                     />
+                                                    <span className={`w-4 h-4 shrink-0 border rounded flex items-center justify-center peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 ${allSelected ? 'bg-blue-500 border-blue-500' : 'border-zinc-400 dark:border-zinc-500 bg-transparent'}`}>
+                                                        {allSelected && <svg className="w-3 h-3 text-white fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>}
+                                                    </span>
                                                     Select all
                                                 </label>
                                             </div>
@@ -387,11 +417,11 @@ export default function Header() {
                     </div>
                 </div>
 
-                {/* Shape / Types chips (desktop; below md they live in the second row) */}
-                {!isMobile && <div className="flex items-center gap-2 mr-2">{facetChips}</div>}
+                {/* Shape / Types chips (desktop xl+; below xl they live in the second row) */}
+                {!showFacetsInSecondRow && <div className="flex items-center gap-1.5 lg:gap-2.5 shrink-0">{facetChips}</div>}
 
                 {/* Search Bar */}
-                <div className="flex-1 min-w-0 relative">
+                <div className="flex-1 min-w-[7rem] max-w-lg relative">
                     <input
                         type="text"
                         placeholder="Search..."
@@ -407,8 +437,8 @@ export default function Header() {
             {/* Right: Controls */}
             <div className="flex items-center gap-2 md:gap-3">
 
-                {/* Desktop Controls (Hidden on Mobile) */}
-                <div className="hidden md:flex items-center gap-3">
+                {/* Desktop Controls (Hidden below xl so tablet headers never crowd) */}
+                <div className="hidden xl:flex items-center gap-3">
                     {/* Layout Toggle */}
                     <div className="flex bg-zinc-100 dark:bg-zinc-800 rounded p-0.5">
                         <button type="button"
@@ -441,19 +471,37 @@ export default function Header() {
                     </div>
 
                     {/* Zoom Slider */}
-                    <div className="flex items-center gap-2 group mx-2">
-                        <svg className="w-3.5 h-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                    <div className="flex items-center gap-1.5 group mx-2">
+                        <button
+                            type="button"
+                            onClick={() => setZoom(zoom - 25)}
+                            disabled={zoom <= 50}
+                            className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            title="Zoom out"
+                            aria-label="Zoom out"
+                        >
+                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                        </button>
                         <input
                             type="range"
                             min="50"
-                            max="350"
+                            max="600"
                             value={zoom}
                             onChange={(e) => setZoom(parseInt(e.target.value))}
                             className="w-24 h-1 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
                             title="Zoom"
                             aria-label="Thumbnail size"
                         />
-                        <svg className="w-3.5 h-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                        <button
+                            type="button"
+                            onClick={() => setZoom(zoom + 25)}
+                            disabled={zoom >= 600}
+                            className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            title="Zoom in"
+                            aria-label="Zoom in"
+                        >
+                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                        </button>
                     </div>
 
                     {/* Sort */}
@@ -487,8 +535,8 @@ export default function Header() {
                     </button>
                 </div>
 
-                {/* Mobile View Options Trigger */}
-                <div className="md:hidden relative">
+                {/* Mobile / Tablet View Options Trigger */}
+                <div className="xl:hidden relative">
                     <button type="button"
                         className={`p-2 rounded-md ${isViewOptionsOpen ? 'bg-zinc-200 dark:bg-zinc-800 text-blue-500' : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
                         onClick={() => setIsViewOptionsOpen(!isViewOptionsOpen)}
@@ -518,18 +566,36 @@ export default function Header() {
                                 {/* Zoom Section */}
                                 <div>
                                     <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider block mb-2">Zoom</span>
-                                    <div className="flex items-center gap-3">
-                                        <svg className="w-4 h-4 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setZoom(zoom - 25)}
+                                            disabled={zoom <= 50}
+                                            className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                            title="Zoom out"
+                                            aria-label="Zoom out"
+                                        >
+                                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                        </button>
                                         <input
                                             type="range"
                                             min="50"
-                                            max="350"
+                                            max="600"
                                             value={zoom}
                                             onChange={(e) => setZoom(parseInt(e.target.value))}
                                             className="flex-1 h-1.5 bg-zinc-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
                                             aria-label="Thumbnail size"
                                         />
-                                        <svg className="w-4 h-4 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                        <button
+                                            type="button"
+                                            onClick={() => setZoom(zoom + 25)}
+                                            disabled={zoom >= 600}
+                                            className="p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                            title="Zoom in"
+                                            aria-label="Zoom in"
+                                        >
+                                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 9v3m0 0v3m0-3h3m-3 0H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                        </button>
                                     </div>
                                 </div>
 
@@ -591,9 +657,9 @@ export default function Header() {
             </div>
         </div>
 
-        {/* Second filter row below md: chips scroll horizontally; their popovers are
+        {/* Second filter row below xl: chips scroll horizontally; their popovers are
             fixed-position so this scroller cannot clip them */}
-        {isMobile && (
+        {showFacetsInSecondRow && (
             <div className="flex items-center gap-2 px-4 pb-2 overflow-x-auto" role="group" aria-label="Shape and type filters">
                 {facetChips}
             </div>

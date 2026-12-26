@@ -67,7 +67,7 @@ export const bumpGridRevision = () => gridRevisionStore.set(gridRevisionStore.ge
 export const layoutStore = atom<LayoutMode>('masonry');
 export const sidebarOpenStore = atom<boolean>(false);
 export const themeStore = atom<Theme>(DEFAULT_THEME);
-export const zoomLevelStore = atom<number>(200); // Pixels, e.g. 50 to 350
+export const zoomLevelStore = atom<number>(200); // Pixels, e.g. 50 to 600
 export const recentColorsStore = atom<string[]>([]); // Array of hex codes
 
 // Filter Map
