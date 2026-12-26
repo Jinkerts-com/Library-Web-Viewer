@@ -38,8 +38,26 @@ const INTERACTIVE_SELECTOR = 'input, textarea, select, button, a, [contenteditab
 export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNext, onPrev, hasNext, hasPrev, navStatus, onRetryNav, onCancelNav }: ModalProps) {
     const [infoOpen, setInfoOpen] = useState(false);
     const [slideshowActive, setSlideshowActive] = useState(false);
+    const [slideshowFullscreen, setSlideshowFullscreen] = useState(false);
     const [slideshowIntervalMs, setSlideshowIntervalMs] = useState<SlideshowInterval>(5000);
     const currentIsPlayable = item ? isPlayableExt(item.ext) : false;
+
+    const enterFullscreenSlideshow = () => {
+        setInfoOpen(false);
+        setSlideshowActive(true);
+        setSlideshowFullscreen(true);
+    };
+
+    const exitFullscreenSlideshow = () => {
+        setSlideshowFullscreen(false);
+    };
+
+    useEffect(() => {
+        if (!isOpen) {
+            setSlideshowActive(false);
+            setSlideshowFullscreen(false);
+        }
+    }, [isOpen]);
     const touchStartX = useRef(0);
     const zoomScale = useRef(1);
     const lastPinchTime = useRef(0);
@@ -52,7 +70,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
     const copyRequest = useRef<AbortController | null>(null);
 
     // Auto-advance slideshow while open on an image with a next item.
-    // Automatically pauses on close, video/audio items, and at the end of the list.
+    // Video/audio items stay in slideshow mode and advance on `onEnded` instead of the timer.
     useEffect(() => {
         if (!isOpen || !slideshowActive || !hasNext || !item || currentIsPlayable) return;
         const timer = setInterval(() => onNext(), slideshowIntervalMs);
@@ -149,7 +167,14 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (!isOpen) return;
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Escape') {
+                if (slideshowFullscreen) {
+                    e.preventDefault();
+                    exitFullscreenSlideshow();
+                    return;
+                }
+                onClose();
+            }
             const target = e.target instanceof Element ? e.target : null;
             if (target?.closest('input, textarea, select, video, audio, [role="slider"], [contenteditable="true"]')) return;
             if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
@@ -161,7 +186,14 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 return;
             }
             if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            if (e.key.toLowerCase() === 'f' && !e.repeat) {
+                e.preventDefault();
+                if (slideshowFullscreen) exitFullscreenSlideshow();
+                else enterFullscreenSlideshow();
+                return;
+            }
             if (e.key.toLowerCase() === 'i' && !e.repeat) {
+                if (slideshowFullscreen) return;
                 e.preventDefault();
                 setInfoOpen(open => !open);
                 return;
@@ -181,7 +213,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, item, copyState, hasNext, hasPrev, onClose, onNext, onPrev]);
+    }, [isOpen, item, copyState, slideshowFullscreen, hasNext, hasPrev, onClose, onNext, onPrev]);
 
     // Focus management: move focus into the dialog on open, restore on close
     const modalRef = useRef<HTMLDivElement>(null);
@@ -259,7 +291,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
             role="dialog"
             aria-modal="true"
             aria-label={item.name}
-            className="fixed inset-0 z-[3000] w-full h-full bg-black/85 dark:bg-black/95 overflow-hidden font-sans"
+            className={`fixed inset-0 z-[3000] w-full h-full overflow-hidden font-sans ${slideshowFullscreen ? 'bg-black' : 'bg-black/85 dark:bg-black/95'}`}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             onKeyDown={handleTrapTab}
@@ -277,8 +309,12 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
             {/* Main Content Area (Shrinks when info is open on desktop) */}
             <div
                 className="absolute top-0 left-0 h-full transition-all duration-300 w-full md:w-auto"
-                style={{ right: infoOpen ? '300px' : '0' }}
+                style={{ right: !slideshowFullscreen && infoOpen ? '300px' : '0' }}
                 onClick={(e) => {
+                    if (slideshowFullscreen) {
+                        exitFullscreenSlideshow();
+                        return;
+                    }
                     if (e.target === e.currentTarget) {
                         if (infoOpen) setInfoOpen(false);
                         else onClose();
@@ -286,6 +322,8 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 }}
             >
                 {/* Navigation Buttons */}
+                {!slideshowFullscreen && (
+                <>
                 <button
                     className={`absolute top-1/2 left-4 -translate-y-1/2 text-3xl text-white cursor-pointer select-none bg-black/40 hover:bg-black/80 rounded-full transition-colors z-10 flex items-center justify-center w-12 h-12 shadow-lg backdrop-blur-sm ${!hasPrev ? 'opacity-20 cursor-default pointer-events-none' : ''}`}
                     onClick={(e) => { e.stopPropagation(); onPrev(); }}
@@ -308,6 +346,15 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 <div className="absolute inset-x-0 top-0 z-50 flex flex-wrap items-center justify-end gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pointer-events-none md:contents">
                 <button
                     type="button"
+                    className="relative md:absolute md:top-4 md:right-[19rem] bg-black/40 hover:bg-black/80 text-white hover:text-blue-400 w-11 h-11 md:w-10 md:h-10 rounded-full flex items-center justify-center cursor-pointer z-50 transition-colors shadow-lg backdrop-blur-sm pointer-events-auto"
+                    onClick={(e) => { e.stopPropagation(); enterFullscreenSlideshow(); }}
+                    title="Fullscreen slideshow (no UI, press F)"
+                    aria-label="Fullscreen slideshow"
+                >
+                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" /></svg>
+                </button>
+                <button
+                    type="button"
                     className={`relative md:absolute md:top-4 md:right-64 bg-black/40 hover:bg-black/80 w-11 h-11 md:w-10 md:h-10 rounded-full flex items-center justify-center cursor-pointer z-50 transition-colors shadow-lg backdrop-blur-sm pointer-events-auto ${slideshowActive ? 'bg-black/80 text-blue-400' : 'text-white hover:text-blue-400'}`}
                     onClick={(e) => { e.stopPropagation(); setSlideshowActive(active => !active); }}
                     title={slideshowActive ? 'Pause slideshow' : 'Start slideshow'}
@@ -323,7 +370,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 {slideshowActive && (
                     <button
                         type="button"
-                        className="relative md:absolute md:top-4 md:right-76 min-w-11 h-11 md:min-w-10 md:h-10 px-2 bg-black/80 hover:bg-black/90 text-blue-400 rounded-full flex items-center justify-center cursor-pointer z-50 transition-colors shadow-lg backdrop-blur-sm pointer-events-auto text-xs font-semibold"
+                        className="relative md:absolute md:top-4 md:right-[22rem] min-w-11 h-11 md:min-w-10 md:h-10 px-2 bg-black/80 hover:bg-black/90 text-blue-400 rounded-full flex items-center justify-center cursor-pointer z-50 transition-colors shadow-lg backdrop-blur-sm pointer-events-auto text-xs font-semibold"
                         onClick={(e) => { e.stopPropagation(); cycleSlideshowInterval(); }}
                         title={`Slideshow interval: ${slideshowIntervalMs / 1000}s (click to change)`}
                         aria-label={`Slideshow interval: ${slideshowIntervalMs / 1000}s, click to change`}
@@ -387,9 +434,11 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                     <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg>
                 </button>
                 </div>
+                </>
+                )}
 
                 {/* Boundary navigation status: compact, never replaces the current media */}
-                {navStatus && (
+                {!slideshowFullscreen && navStatus && (
                     <div
                         role="status"
                         data-no-swipe
@@ -410,10 +459,18 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                     </div>
                 )}
 
-                {/* Media Wrapper: on mobile, top/bottom space is reserved for the control bands */}
+                {/* Media Wrapper: edge-to-edge in fullscreen slideshow; padded for controls otherwise */}
                 <div
-                    className="w-full h-full flex items-center justify-center p-4 pt-[calc(4.5rem+env(safe-area-inset-top))] pb-[calc(5rem+env(safe-area-inset-bottom))] md:p-12 pointer-events-none"
+                    className={`w-full h-full flex items-center justify-center pointer-events-none ${
+                        slideshowFullscreen
+                            ? 'p-0'
+                            : 'p-4 pt-[calc(4.5rem+env(safe-area-inset-top))] pb-[calc(5rem+env(safe-area-inset-bottom))] md:p-12'
+                    }`}
                     onClick={(e) => {
+                        if (slideshowFullscreen) {
+                            exitFullscreenSlideshow();
+                            return;
+                        }
                         if (e.target === e.currentTarget) {
                             if (infoOpen) setInfoOpen(false);
                             else onClose();
@@ -421,7 +478,13 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                     }}
                 >
                     {isVideo ? (
-                        <video src={fullResUrl} controls autoPlay className="max-w-full max-h-full object-contain pointer-events-auto rounded-lg shadow-2xl" />
+                        <video
+                            src={fullResUrl}
+                            controls={!slideshowFullscreen}
+                            autoPlay
+                            onEnded={() => { if (slideshowActive && hasNext) onNext(); }}
+                            className={`max-w-full max-h-full object-contain pointer-events-auto ${slideshowFullscreen ? 'w-full h-full' : 'rounded-lg shadow-2xl'}`}
+                        />
                     ) : isAudio ? (
                         <div className="flex flex-col items-center justify-center w-full h-full px-12 box-border pointer-events-auto">
                             <img
@@ -432,7 +495,13 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                                 decoding="async"
                                 fetchPriority="high"
                             />
-                            <audio src={fullResUrl} controls autoPlay className="w-full mt-auto mb-auto" />
+                            <audio
+                                src={fullResUrl}
+                                controls
+                                autoPlay
+                                onEnded={() => { if (slideshowActive && hasNext) onNext(); }}
+                                className="w-full mt-auto mb-auto"
+                            />
                         </div>
                     ) : (
                         <TransformWrapper
@@ -456,6 +525,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                                 <>
                                     {/* Zoom Controls */}
                                     {/* Bottom band on mobile (above the safe-area inset, bounded to the viewport); move up only when clear of the info panel */}
+                                    {!slideshowFullscreen && (
                                     <div data-no-swipe className={`absolute left-1/2 -translate-x-1/2 bottom-[max(1rem,env(safe-area-inset-bottom))] max-w-[calc(100vw-1.5rem)] bg-black/40 hover:bg-black/80 backdrop-blur-sm shadow-lg text-white rounded-full flex items-center px-2 py-1 gap-1 md:px-4 md:py-2 md:gap-3 z-50 pointer-events-auto transition-colors ${infoOpen ? 'hidden md:flex xl:bottom-auto xl:top-4' : 'flex md:bottom-auto md:top-4'}`}>
                                         <button onClick={(e) => { e.stopPropagation(); zoomOut(0.2); }} className="w-11 h-11 md:w-auto md:h-auto flex items-center justify-center shrink-0 hover:text-blue-400 outline-none transition-colors" title="Zoom Out" aria-label="Zoom out">
                                             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
@@ -504,6 +574,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                                             </svg>
                                         </button>
                                     </div>
+                                    )}
 
                                     <div
                                         className="w-full h-full flex items-center justify-center"
@@ -535,7 +606,9 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 </div>
             </div>
 
-            <ModalInfoPanel key={item.id} item={item} infoOpen={infoOpen} onDismiss={() => setInfoOpen(false)} onClose={onClose} onSelectColor={handleSelectColor} />
+            {!slideshowFullscreen && (
+                <ModalInfoPanel key={item.id} item={item} infoOpen={infoOpen} onDismiss={() => setInfoOpen(false)} onClose={onClose} onSelectColor={handleSelectColor} />
+            )}
         </div>
     );
 }
