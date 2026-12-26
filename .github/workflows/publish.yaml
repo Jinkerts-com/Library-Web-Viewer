@@ -47,8 +47,10 @@ jobs:
       - name: Test
         run: bun test
 
+      # Astro 7.5's @astrojs/astro2tsx 0.1.6 hits a CJS/ESM interop crash in
+      # @astrojs/language-server under `astro check`; use tsc directly until fixed upstream.
       - name: Type check
-        run: bunx astro check
+        run: bunx tsc --noEmit
 
   build:
     needs: validate
