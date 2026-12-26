@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
+import { EventEmitter } from "events";
 import { Database } from "bun:sqlite";
 import { ensureSchema } from "../src/lib/schema";
 import type { LockState } from "../src/lib/itemAccess";
@@ -117,7 +118,8 @@ describe("/api/items cache headers", () => {
 describe("/api/status cache headers", () => {
     test("status response is no-store", async () => {
         mock.module("../src/lib/db", () => ({
-            getScanStatus: () => ({ status: "idle" }),
+            scanEmitter: new EventEmitter(),
+            getScanStatus: () => ({ isScanning: false, scannedCount: 0, status: "idle" }),
             db: { query: () => ({ get: () => ({ c: 0 }) }) }
         }));
         const { GET } = await import("../src/pages/api/status");
