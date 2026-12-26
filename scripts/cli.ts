@@ -1,0 +1,261 @@
+/// <reference types="bun" />
+import fs from 'node:fs';
+import path from 'node:path';
+
+export type CliCommand = 'serve' | 'setup' | 'update' | 'rebuild' | 'generate-thumbnails';
+
+export interface CliArgs {
+    command: CliCommand;
+    host: string;
+    port: number;
+    dataDir?: string;
+    help: boolean;
+}
+
+export const DEFAULT_HOST = '127.0.0.1';
+export const DEFAULT_PORT = 4321;
+
+const COMMANDS: readonly CliCommand[] = [
+    'serve',
+    'setup',
+    'update',
+    'rebuild',
+    'generate-thumbnails',
+];
+
+export const HELP_TEXT = `Library Web Viewer CLI
+
+Usage:
+  lwv [command] [options]
+
+Commands:
+  serve                Start the web viewer (default)
+  setup                Run first-time setup and initial library scan
+  update               Scan the library for changes
+  rebuild              Delete the database/caches and rebuild from scratch
+  generate-thumbnails  Generate missing thumbnails
+
+Options:
+  --data-dir <path>    Directory holding .env and db/ (also LWV_HOME)
+  --host <host>        Address to bind to (default 127.0.0.1, or HOST)
+  --port <port>        Port to listen on (default 4321, or PORT)
+  -h, --help           Show this help message
+`;
+
+export function parsePortValue(value: string): number {
+    if (!/^\d+$/.test(value)) {
+        throw new Error(`Invalid port "${value}": expected an integer between 1 and 65535.`);
+    }
+    const port = Number(value);
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+        throw new Error(`Invalid port "${value}": expected an integer between 1 and 65535.`);
+    }
+    return port;
+}
+
+/**
+ * Parse CLI arguments without touching process state (pure function).
+ * Throws an Error with a user-facing message on invalid arguments.
+ */
+export function parseCliArgs(argv: string[]): CliArgs {
+    let command: CliCommand | undefined;
+    let host = DEFAULT_HOST;
+    let port = DEFAULT_PORT;
+    let dataDir: string | undefined;
+    let help = false;
+
+    const readValue = (flag: string, inline: string | undefined, index: number): [string, number] => {
+        if (inline !== undefined) {
+            if (!inline) throw new Error(`${flag} requires a value.`);
+            return [inline, index];
+        }
+        const next = argv[index + 1];
+        if (next === undefined || next.startsWith('-')) {
+            throw new Error(`${flag} requires a value.`);
+        }
+        return [next, index + 1];
+    };
+
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+
+        if (arg === '--help' || arg === '-h') {
+            help = true;
+            continue;
+        }
+
+        if (arg === '--host' || arg.startsWith('--host=')) {
+            const inline = arg.startsWith('--host=') ? arg.slice('--host='.length) : undefined;
+            const [value, nextIndex] = readValue('--host', inline, i);
+            if (!value.trim()) throw new Error('--host requires a value.');
+            host = value;
+            i = nextIndex;
+            continue;
+        }
+
+        if (arg === '--port' || arg.startsWith('--port=')) {
+            const inline = arg.startsWith('--port=') ? arg.slice('--port='.length) : undefined;
+            const [value, nextIndex] = readValue('--port', inline, i);
+            port = parsePortValue(value);
+            i = nextIndex;
+            continue;
+        }
+
+        if (arg === '--data-dir' || arg.startsWith('--data-dir=')) {
+            const inline = arg.startsWith('--data-dir=') ? arg.slice('--data-dir='.length) : undefined;
+            const [value, nextIndex] = readValue('--data-dir', inline, i);
+            if (!value.trim()) throw new Error('--data-dir requires a value.');
+            dataDir = value;
+            i = nextIndex;
+            continue;
+        }
+
+        if (arg.startsWith('-')) {
+            throw new Error(`Unknown option: ${arg}`);
+        }
+
+        if (command !== undefined) {
+            throw new Error(`Unexpected argument: ${arg}`);
+        }
+
+        if (!(COMMANDS as readonly string[]).includes(arg)) {
+            throw new Error(`Unknown command "${arg}". Expected one of: ${COMMANDS.join(', ')}.`);
+        }
+        command = arg as CliCommand;
+    }
+
+    return {
+        command: command ?? 'serve',
+        host,
+        port,
+        dataDir,
+        help,
+    };
+}
+
+function isCompiledExecutable(): boolean {
+    const candidates = [import.meta.url, import.meta.dir, process.argv[1] ?? ''];
+    return candidates.some((value) =>
+        /(?:^|[\\/])(?:~BUN|\$bunfs)(?:[\\/]|$)/i.test(value) ||
+        value.includes('/$bunfs/')
+    );
+}
+
+function hasFlag(argv: string[], flag: string): boolean {
+    return argv.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+}
+
+async function main(argv: string[]): Promise<void> {
+    let args: CliArgs;
+    try {
+        args = parseCliArgs(argv);
+    } catch (error: any) {
+        console.error(`[LWV] ${error?.message ?? error}`);
+        console.error('[LWV] Run with --help for usage.');
+        process.exit(1);
+    }
+
+    if (args.help) {
+        console.log(HELP_TEXT);
+        return;
+    }
+
+    const originalCwd = process.cwd();
+    const compiled = isCompiledExecutable();
+    const exeDir = path.dirname(process.execPath);
+
+    const rawDataDir = args.dataDir
+        ?? (process.env.LWV_HOME && process.env.LWV_HOME.trim() ? process.env.LWV_HOME.trim() : undefined)
+        ?? (compiled ? exeDir : originalCwd);
+    const dataDir = path.resolve(originalCwd, rawDataDir);
+
+    try {
+        process.chdir(dataDir);
+    } catch (error: any) {
+        console.error(`[LWV] Cannot use data directory "${dataDir}": ${error?.message ?? error}`);
+        process.exit(1);
+    }
+
+    // Explicitly load .env from the data directory; ignore a missing file.
+    const envFile = path.join(dataDir, '.env');
+    try {
+        process.loadEnvFile(envFile);
+    } catch (error: any) {
+        if (error?.code !== 'ENOENT') {
+            console.error(`[LWV] Failed to load ${envFile}: ${error?.message ?? error}`);
+            process.exit(1);
+        }
+    }
+
+    // Bundled exiftool lives next to the executable (or in the working directory).
+    if (!process.env.EXIFTOOL_PATH) {
+        const exiftoolName = process.platform === 'win32' ? 'exiftool.exe' : 'exiftool';
+        const bases = Array.from(new Set([
+            ...(compiled ? [exeDir] : []),
+            originalCwd,
+            dataDir,
+            ...(compiled ? [originalCwd, dataDir] : []),
+        ]));
+        for (const base of bases) {
+            const candidate = path.join(base, 'vendor', 'exiftool', exiftoolName);
+            try {
+                if (fs.statSync(candidate).isFile()) {
+                    process.env.EXIFTOOL_PATH = candidate;
+                    break;
+                }
+            } catch {
+                // Not present in this base directory; try the next one.
+            }
+        }
+    }
+
+    if (args.command === 'serve') {
+        const host = hasFlag(argv, '--host')
+            ? args.host
+            : (process.env.HOST && process.env.HOST.trim() ? process.env.HOST.trim() : args.host);
+
+        let port = args.port;
+        if (!hasFlag(argv, '--port') && process.env.PORT && process.env.PORT.trim()) {
+            try {
+                port = parsePortValue(process.env.PORT.trim());
+            } catch (error: any) {
+                console.error(`[LWV] ${error?.message ?? error}`);
+                process.exit(1);
+            }
+        }
+
+        if (!process.env.LIBRARY_PATH || !process.env.LIBRARY_PATH.trim()) {
+            console.error('[LWV] LIBRARY_PATH is not set.');
+            console.error(`[LWV] Set LIBRARY_PATH in ${path.join(dataDir, '.env')} or the environment before starting the server.`);
+            process.exit(1);
+        }
+
+        process.env.HOST = host;
+        process.env.PORT = String(port);
+
+        await import('../dist/server/entry.mjs');
+        return;
+    }
+
+    switch (args.command) {
+        case 'setup':
+            await import('./setup');
+            break;
+        case 'update':
+            await import('./update');
+            break;
+        case 'rebuild':
+            await import('./rebuild');
+            break;
+        case 'generate-thumbnails':
+            await import('./generate_thumbnails');
+            break;
+    }
+}
+
+if (import.meta.main) {
+    main(process.argv.slice(2)).catch((error) => {
+        console.error('[LWV] Fatal error:', error);
+        process.exit(1);
+    });
+}
