@@ -60,13 +60,12 @@ describe('originalUrl', () => {
 });
 
 describe('router simulation fidelity (real Astro validateAndDecodePathname)', () => {
-    test('rejects %25+hex before decoding', () => {
-        expect(astroParams('/images/x.info/50%2541.png')).toBe('ROUTER_400');
+    test('recursively decodes %25+hex (why originalUrl uses ?n= for literal %XX names)', () => {
+        expect(astroParams('/images/x.info/50%2541.png')).toBe('x.info/50A.png');
     });
 
-    test('rejects %25+hex produced BY decoding (post-decode multi-level check)', () => {
-        // %25 then escaped "2541" (no literal %25+hex in the source) decodes to "%2541"
-        expect(astroParams('/images/x.info/%25%32%35%34%31.png')).toBe('ROUTER_400');
+    test('recursively decodes nested %25+hex sequences', () => {
+        expect(astroParams('/images/x.info/%25%32%35%34%31.png')).toBe('x.info/A.png');
     });
 
     test('malformed escape falls back to the raw path; normal escapes decode once', () => {
