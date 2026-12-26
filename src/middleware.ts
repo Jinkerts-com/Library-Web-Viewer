@@ -50,7 +50,15 @@ export function parseAllowedHosts(allowedHostsEnv: string | null | undefined): s
     if (!allowedHostsEnv) return [];
     return allowedHostsEnv
         .split(',')
-        .map((entry) => normalizeHost(entry))
+        .map((entry) => {
+            const normalized = normalizeHost(entry);
+            // Bare IPv6 literals (e.g. ::1, 2001:db8::1) are normalized to the
+            // bracketed form used by Host headers so they match consistently.
+            if (!normalized.startsWith('[') && (normalized.match(/:/g)?.length ?? 0) >= 2) {
+                return `[${normalized}]`;
+            }
+            return normalized;
+        })
         .filter((entry) => entry.length > 0);
 }
 
@@ -99,10 +107,20 @@ interface MiddlewareContext {
 
 type MiddlewareNext = () => Promise<Response>;
 
+function isHealthRequest(request: Request): boolean {
+    try {
+        return new URL(request.url).pathname === '/api/health';
+    } catch {
+        return false;
+    }
+}
+
 export async function onRequest(context: MiddlewareContext, next: MiddlewareNext): Promise<Response> {
     const hostHeader = context.request.headers.get('host');
 
-    if (!isAllowedHost(hostHeader, process.env.ALLOWED_HOSTS)) {
+    // Container/orchestrator health probes connect via loopback, which may not be
+    // listed in ALLOWED_HOSTS; the health endpoint is always reachable.
+    if (!isHealthRequest(context.request) && !isAllowedHost(hostHeader, process.env.ALLOWED_HOSTS)) {
         const headers = new Headers(SECURITY_HEADERS);
         headers.set('Content-Type', 'text/plain; charset=utf-8');
         return new Response('Forbidden', { status: 403, headers });

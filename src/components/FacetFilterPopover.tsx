@@ -34,7 +34,7 @@ const MARGIN = 8;
 function computePos(button: HTMLElement, mobile: boolean): PanelPos {
     const rect = button.getBoundingClientRect();
     const top = rect.bottom + 6;
-    const maxHeight = Math.max(160, window.innerHeight - top - MARGIN);
+    const maxHeight = Math.max(0, window.innerHeight - top - MARGIN);
     if (mobile) return { top, left: MARGIN, width: null, maxHeight };
     const left = Math.min(Math.max(MARGIN, rect.left), Math.max(MARGIN, window.innerWidth - DESKTOP_WIDTH - MARGIN));
     return { top, left, width: DESKTOP_WIDTH, maxHeight };

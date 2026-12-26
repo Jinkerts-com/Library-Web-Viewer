@@ -118,12 +118,13 @@ export const toggleTheme = () => {
 
 
 // Actions
+export const metaErrorStore = atom<string | null>(null);
 let metadataGeneration = 0;
 export async function fetchMetadata() {
     const generation = ++metadataGeneration;
     try {
         const res = await fetch('/api/meta');
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (generation !== metadataGeneration) return;
         if (typeof data.ready === 'boolean' && data.ready !== libraryReadyStore.get()) {
@@ -141,7 +142,10 @@ export async function fetchMetadata() {
         if (nextUnlocked.size !== currUnlocked.size || [...nextUnlocked].some(id => !currUnlocked.has(id))) {
             unlockedFoldersStore.set(nextUnlocked);
         }
+        metaErrorStore.set(null);
     } catch (err) {
+        if (generation !== metadataGeneration) return;
+        metaErrorStore.set('Could not load library details.');
         console.error('Failed to fetch metadata:', err);
     }
 }
@@ -202,33 +206,15 @@ export function setLayout(layout: LayoutMode) {
 }
 
 export function toggleTag(tag: string) {
-    const { includedTags, excludedTags } = filtersStore.get();
-
-    // Check if tag is in included
-    if (includedTags.includes(tag)) {
-        // Remove from included (Positive -> Neutral)
-        filtersStore.setKey('includedTags', includedTags.filter(t => t !== tag));
-    } else if (excludedTags.includes(tag)) {
-        // Remove from excluded (Negative -> Neutral)
-        filtersStore.setKey('excludedTags', excludedTags.filter(t => t !== tag));
-    } else {
-        // Add to included (Neutral -> Positive)
-        filtersStore.setKey('includedTags', [...includedTags, tag]);
-    }
+    const s = filtersStore.get();
+    const next = cycleInclude({ included: s.includedTags, excluded: s.excludedTags }, tag);
+    filtersStore.set({ ...s, includedTags: next.included, excludedTags: next.excluded });
 }
 
 export function toggleTagExclude(tag: string) {
-    // Right click or long press behavior: Toggle Exclude
-    const { includedTags, excludedTags } = filtersStore.get();
-
-    if (excludedTags.includes(tag)) {
-        // Remove from excluded
-        filtersStore.setKey('excludedTags', excludedTags.filter(t => t !== tag));
-    } else {
-        // Add to excluded and remove from included if present
-        filtersStore.setKey('excludedTags', [...excludedTags, tag]);
-        filtersStore.setKey('includedTags', includedTags.filter(t => t !== tag));
-    }
+    const s = filtersStore.get();
+    const next = toggleExclude({ included: s.includedTags, excluded: s.excludedTags }, tag);
+    filtersStore.set({ ...s, includedTags: next.included, excludedTags: next.excluded });
 }
 
 // Shape / type filters. Each action replaces include+exclude in ONE store update

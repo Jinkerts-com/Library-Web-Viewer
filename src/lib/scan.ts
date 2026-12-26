@@ -118,6 +118,22 @@ export function nonThrowingLogger<L extends Partial<Logger>>(logger: L): L {
     return guarded as L;
 }
 
+/** Item metadata is untrusted: anything that is not a primitive text value becomes "". */
+function toText(value: unknown): string {
+    if (typeof value === 'string') return value;
+    return typeof value === 'number' || typeof value === 'boolean' ? String(value) : "";
+}
+
+/** Finite number (numeric strings included), else null. */
+function toNumber(value: unknown): number | null {
+    const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+    return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
+
+function toArrayJson(value: unknown): string {
+    return JSON.stringify(Array.isArray(value) ? value : []);
+}
+
 const INFO_SUFFIX = ".info";
 
 /** Most item metadata files a scan stats/reads at once. */
@@ -262,22 +278,26 @@ export class LibraryIndexer {
     }
 
     private upsertItem(item: Item, lastScanned: number, stamp: FileStamp | null) {
+        const modificationTime = toNumber(item.modificationTime);
+        const isDeleted: unknown = item.isDeleted;
         this.stmt(UPSERT_SQL).run({
             $id: item.id,
-            $name: item.name,
-            $ext: item.ext,
-            $size: item.size,
-            $modificationTime: item.modificationTime,
-            $btime: item.btime || item.modificationTime || 0,
-            $width: item.width || 0,
-            $height: item.height || 0,
-            $tags: JSON.stringify(item.tags || []),
-            $folders: JSON.stringify(item.folders || []),
-            $description: item.annotation || "",
-            $palettes: JSON.stringify(item.palettes || []),
-            $star: item.star || 0,
-            $duration: item.duration || 0,
-            $isDeleted: item.isDeleted ? 1 : 0,
+            $name: toText(item.name),
+            $ext: toText(item.ext),
+            $size: toNumber(item.size),
+            $modificationTime: modificationTime,
+            $btime: toNumber(item.btime) || modificationTime || 0,
+            $width: toNumber(item.width) ?? 0,
+            $height: toNumber(item.height) ?? 0,
+            $tags: toArrayJson(item.tags),
+            // Membership drives folder locks: a malformed value is stored as-is so readers
+            // deny it, never rewritten to "folderless".
+            $folders: JSON.stringify(item.folders ?? []),
+            $description: toText(item.annotation),
+            $palettes: toArrayJson(item.palettes),
+            $star: toNumber(item.star) ?? 0,
+            $duration: toNumber(item.duration) ?? 0,
+            $isDeleted: isDeleted && isDeleted !== 'false' && isDeleted !== '0' ? 1 : 0,
             $last_scanned: lastScanned,
             $meta_mtime: stamp?.mtimeMs ?? null,
             $meta_size: stamp?.size ?? null
@@ -445,10 +465,19 @@ export class LibraryIndexer {
             // Failed ids keep their indexed content but get last_scanned = 0, so the
             // next scan re-reads them even if the file's mtime is older than the old marker.
             const failedIds = results.flatMap(r => r.type === 'failed' ? [r.id] : []);
+            const upsertFailures: ScanResult['failures'] = [];
             this.inTransaction(() => {
                 for (const { item, stamp, keepCache } of upserts) {
                     if (!keepCache) this.deps.invalidateCache(item.id);
-                    this.upsertItem(item, now, stamp);
+                    try {
+                        this.upsertItem(item, now, stamp);
+                    } catch (e) {
+                        // Some errors (disk full, I/O) abort the whole transaction: fail the batch then
+                        if (!this.deps.db.inTransaction) throw e;
+                        this.log.verbose("Failed to index", item.id, e);
+                        upsertFailures.push({ id: item.id, error: e instanceof Error ? e.message : String(e) });
+                        this.markForRetry(item.id);
+                    }
                 }
                 for (const id of touches) {
                     queryTouch.run({ $now: now, $id: id });
@@ -456,9 +485,11 @@ export class LibraryIndexer {
                 for (const id of failedIds) this.markForRetry(id);
             });
 
-            result.upserts += upserts.length;
+            const upserted = upserts.length - upsertFailures.length;
+            result.failures.push(...upsertFailures);
+            result.upserts += upserted;
             result.skipped += touches.length;
-            this.scanned += upserts.length + touches.length;
+            this.scanned += upserted + touches.length;
             result.scanned = this.scanned;
 
             if (i % (this.batchSize * 5) === 0 || (i + this.batchSize >= infoFolderNames.length)) {
@@ -481,7 +512,7 @@ export class LibraryIndexer {
 
         if (result.failures.length) {
             const sample = result.failures.slice(0, 5).map(f => f.id).join(", ");
-            this.log.error(`[SCAN] ${result.failures.length} item(s) had unreadable metadata and were left unchanged (will retry next scan): ${sample}${result.failures.length > 5 ? ", ..." : ""}`);
+            this.log.error(`[SCAN] ${result.failures.length} item(s) had unreadable or unindexable metadata and were left unchanged (will retry next scan): ${sample}${result.failures.length > 5 ? ", ..." : ""}`);
         }
         this.log.info(`[SCAN] ${result.failures.length ? 'Completed with failures' : 'Complete'}. Total: ${this.scanned}, Upserts: ${result.upserts}, Skipped: ${result.skipped}, Failed: ${result.failures.length}, Removed: ${result.removed}`);
 
@@ -614,7 +645,7 @@ export class LibraryIndexer {
                 item.id = id;
                 this.deps.invalidateCache(id);
                 this.upsertItem(item, this.now(), stamp);
-                this.log.info(`[WATCHER] Updated item: ${id} (${item.name})`);
+                this.log.info(`[WATCHER] Updated item: ${id} (${toText(item.name)})`);
             }
             // During a scan the end-of-scan hook covers this
             if (!this.scanning) this.deps.onIndexChanged?.('watcher');

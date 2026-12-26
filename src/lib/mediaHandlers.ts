@@ -25,6 +25,17 @@ export interface MediaHandlerDeps {
     log?: { error: (...args: any[]) => void };
 }
 
+/** Auth-dependent error responses must not be cached by shared caches. */
+export const MEDIA_ERROR_HEADERS: Readonly<Record<string, string>> = {
+    'Cache-Control': 'private, no-store',
+    'Vary': 'Cookie',
+    'X-Content-Type-Options': 'nosniff',
+};
+
+function errorResponse(body: string, status: number): Response {
+    return new Response(body, { status, headers: MEDIA_ERROR_HEADERS });
+}
+
 async function authorize(deps: MediaHandlerDeps, request: Request, id: unknown): Promise<AccessDecision> {
     try { await deps.prepare?.(); } catch { /* readiness is re-checked by authorizeItem */ }
     return authorizeItem(deps.access, request, id);
@@ -32,8 +43,8 @@ async function authorize(deps: MediaHandlerDeps, request: Request, id: unknown):
 
 function denied(decision: Extract<AccessDecision, { ok: false }>): Response {
     return decision.status === 503
-        ? new Response("Service unavailable", { status: 503 })
-        : new Response("Not found", { status: 404 });
+        ? errorResponse("Service unavailable", 503)
+        : errorResponse("Not found", 404);
 }
 
 export function createThumbnailHandler(
@@ -77,7 +88,7 @@ export function createPreviewHandler(
 
         try {
             const buffer = await deps.generatePreview(decision.item.id, decision.item.ext);
-            if (!buffer) return new Response("Preview unavailable", { status: 404 });
+            if (!buffer) return errorResponse("Preview unavailable", 404);
             const validators = { etag: contentEtag(buffer), lastModifiedMs: deps.lastModified?.(decision.item.id) ?? null };
             if (isNotModified(request, validators)) return notModifiedResponse(validators);
             return new Response(new Uint8Array(buffer), {
@@ -86,7 +97,7 @@ export function createPreviewHandler(
             });
         } catch (error) {
             log.error("[API] preview error:", error);
-            return new Response("Internal Server Error", { status: 500 });
+            return errorResponse("Internal Server Error", 500);
         }
     };
 }
@@ -119,15 +130,15 @@ export function createOriginalHandler(
 
         const parsed = parseOriginalPath(params.path, nameOverride);
         if (!parsed.ok) {
-            return new Response(parsed.status === 400 ? "Invalid path" : "Not found", { status: parsed.status });
+            return errorResponse(parsed.status === 400 ? "Invalid path" : "Not found", parsed.status);
         }
 
         const decision = await authorize(deps, request, parsed.itemId);
         if (!decision.ok) return denied(decision);
 
         const resolved = resolveOriginal(libraryPath, decision.item.id, decision.item.ext, parsed.fileName, { recoveryOnly });
-        if (resolved.kind === 'ambiguous') return new Response("Ambiguous original", { status: 409 });
-        if (resolved.kind !== 'ok') return new Response("Not found", { status: 404 });
+        if (resolved.kind === 'ambiguous') return errorResponse("Ambiguous original", 409);
+        if (resolved.kind !== 'ok') return errorResponse("Not found", 404);
 
         try {
             const stat = fs.statSync(resolved.path);

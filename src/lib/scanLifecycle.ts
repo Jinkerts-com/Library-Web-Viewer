@@ -340,8 +340,12 @@ export interface ThumbnailCommandOptions {
     libraryPath: string;
     /** Enumerates items; a throw is a fatal failure (never "zero items"). */
     listItems: () => { id: string }[];
-    /** A throw counts as an item error; a falsy result (unsupported type, nothing to generate) is a legitimate skip. */
-    generate: (id: string) => Promise<unknown>;
+    /**
+     * A throw counts as an item error; a falsy result (unsupported type, nothing to
+     * generate) is a legitimate skip. The second argument opts into strict error
+     * propagation for generators that support it (e.g. generateThumbnail).
+     */
+    generate: (id: string, options?: { throwOnError?: boolean }) => Promise<unknown>;
     /** Always runs last: close watcher, DB, ExifTool. */
     cleanup: () => Promise<void>;
     concurrency?: number;
@@ -377,7 +381,7 @@ export async function runThumbnailCommand(opts: ThumbnailCommandOptions): Promis
         for (let i = 0; i < items.length; i += concurrency) {
             await Promise.all(items.slice(i, i + concurrency).map(async (item) => {
                 try {
-                    if (await opts.generate(item.id)) generated++;
+                    if (await opts.generate(item.id, { throwOnError: true })) generated++;
                     else skipped++;
                 } catch (error) {
                     log.error(`Failed ${item.id}:`, error);

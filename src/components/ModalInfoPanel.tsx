@@ -12,6 +12,12 @@ interface ModalInfoPanelProps {
 }
 
 export default function ModalInfoPanel({ item, infoOpen, onDismiss, onClose }: ModalInfoPanelProps) {
+    const [copyFeedback, setCopyFeedback] = useState('');
+    useEffect(() => {
+        if (!copyFeedback) return;
+        const timer = setTimeout(() => setCopyFeedback(''), 2000);
+        return () => clearTimeout(timer);
+    }, [copyFeedback]);
     const tagsGroups = useStore(tagsGroupsStore);
     // --- Bottom Sheet Swipe Handlers (Mobile) ---
     const setPanelRef = React.useCallback((panel: HTMLDivElement | null) => {
@@ -127,9 +133,10 @@ export default function ModalInfoPanel({ item, infoOpen, onDismiss, onClose }: M
                     className="p-1.5 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 transition-colors shrink-0"
                     onClick={async () => {
                         try {
-                            if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(item.name);
+                            await navigator.clipboard.writeText(item.name);
+                            setCopyFeedback('Name copied');
                         } catch {
-                            // Clipboard permission may be denied.
+                            setCopyFeedback('Could not copy name');
                         }
                     }}
                     title="Copy Name"
@@ -139,6 +146,7 @@ export default function ModalInfoPanel({ item, infoOpen, onDismiss, onClose }: M
                 </button>
             </div>
 
+            <p role="status" className="text-xs empty:sr-only">{copyFeedback}</p>
             <div className="space-y-4">
                 <div className="text-sm flex flex-col">
                     <span className="text-zinc-400 text-xs font-semibold uppercase tracking-wider mb-0.5">Size</span>

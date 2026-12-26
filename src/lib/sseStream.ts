@@ -89,6 +89,7 @@ export function createStatusStream(opts: StatusStreamOptions): ReadableStream<Ui
             let done = false;
 
             let interval: ReturnType<typeof setInterval> | undefined;
+            let onAbort: (() => void) | undefined;
 
             // A thrown enqueue does not guarantee the stream is closed/errored, so release resources AND
             // explicitly error the stream (contained) so a pending or later read always settles.
@@ -125,7 +126,7 @@ export function createStatusStream(opts: StatusStreamOptions): ReadableStream<Ui
                 if (interval !== undefined) clearInterval(interval);
                 emitter.removeListener('progress', listener);
                 emitter.removeListener('complete', listener);
-                signal?.removeEventListener('abort', cleanup);
+                if (onAbort) signal?.removeEventListener('abort', onAbort);
                 notifyClose();
             };
 
@@ -155,7 +156,12 @@ export function createStatusStream(opts: StatusStreamOptions): ReadableStream<Ui
 
                 emitter.on('progress', listener);
                 emitter.on('complete', listener);
-                signal?.addEventListener('abort', cleanup);
+                onAbort = () => {
+                    cleanup();
+                    // Close explicitly so a pending reader.read() settles instead of hanging.
+                    try { controller.close(); } catch { }
+                };
+                signal?.addEventListener('abort', onAbort);
             } catch (err) {
                 cleanup();
                 try { controller.error(err); } catch { }

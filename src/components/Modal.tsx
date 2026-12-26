@@ -41,22 +41,31 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
     const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle');
     const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+    const copyGeneration = useRef(0);
+    const copyRequest = useRef<AbortController | null>(null);
+
     // Reset zoom & copy state on new image
     useEffect(() => {
         zoomScale.current = 1;
         setSliderValue(1);
         setCopyState('idle');
-    }, [item?.id]);
-
-    useEffect(() => {
         return () => {
+            ++copyGeneration.current;
+            copyRequest.current?.abort();
             if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
         };
-    }, []);
+    }, [item?.id, isOpen]);
 
     const handleCopyItem = async () => {
         if (!item || copyState === 'copying') return;
-        const scheduleReset = () => {
+        const generation = ++copyGeneration.current;
+        copyRequest.current?.abort();
+        const controller = new AbortController();
+        copyRequest.current = controller;
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        const finish = (state: 'copied' | 'error') => {
+            if (generation !== copyGeneration.current) return;
+            setCopyState(state);
             if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
             copyTimerRef.current = setTimeout(() => setCopyState('idle'), 1600);
         };
@@ -71,7 +80,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                     : previewUrl(item.id));
 
             if (!isVid && !isAud && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-                const res = await fetch(srcUrl);
+                const res = await fetch(srcUrl, { signal: controller.signal });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const blob = await res.blob();
                 let pngBlob = blob;
@@ -91,24 +100,22 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                         bitmap.close();
                     }
                 }
+                if (controller.signal.aborted) return;
                 await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-                setCopyState('copied');
-                scheduleReset();
+                finish('copied');
                 return;
             }
 
             if (navigator.clipboard?.writeText) {
                 const absUrl = new URL(originalUrl(item.id, item.name, item.ext), window.location.origin).href;
                 await navigator.clipboard.writeText(absUrl);
-                setCopyState('copied');
-                scheduleReset();
+                finish('copied');
                 return;
             }
 
             throw new Error('Clipboard API unavailable');
         } catch {
-            setCopyState('error');
-            scheduleReset();
+            finish('error');
         }
     };
 
@@ -353,7 +360,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                         <div className="flex flex-col items-center justify-center w-full h-full px-12 box-border pointer-events-auto">
                             <img
                                 src={thumbnailUrl(item.id)}
-                                className="max-w-[500px] max-h-[500px] mb-10 object-contain rounded-lg shadow-2xl"
+                                className="max-w-[min(100%,500px)] max-h-[500px] mb-10 object-contain rounded-lg shadow-2xl"
                                 alt="Cover"
                                 loading="eager"
                                 decoding="async"
@@ -382,8 +389,8 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                             {({ instance, zoomIn, zoomOut, setTransform }: ReactZoomPanPinchContentRef) => (
                                 <>
                                     {/* Zoom Controls */}
-                                    {/* Bottom band on mobile (above the safe-area inset, bounded to the viewport); top-centered on md+ */}
-                                    <div data-no-swipe className={`absolute left-1/2 -translate-x-1/2 bottom-[max(1rem,env(safe-area-inset-bottom))] md:bottom-auto md:top-4 max-w-[calc(100vw-1.5rem)] bg-black/40 hover:bg-black/80 backdrop-blur-sm shadow-lg text-white rounded-full flex items-center px-2 py-1 gap-1 md:px-4 md:py-2 md:gap-3 z-50 pointer-events-auto transition-colors ${infoOpen ? 'hidden md:flex' : 'flex'}`}>
+                                    {/* Bottom band on mobile (above the safe-area inset, bounded to the viewport); move up only when clear of the info panel */}
+                                    <div data-no-swipe className={`absolute left-1/2 -translate-x-1/2 bottom-[max(1rem,env(safe-area-inset-bottom))] max-w-[calc(100vw-1.5rem)] bg-black/40 hover:bg-black/80 backdrop-blur-sm shadow-lg text-white rounded-full flex items-center px-2 py-1 gap-1 md:px-4 md:py-2 md:gap-3 z-50 pointer-events-auto transition-colors ${infoOpen ? 'hidden md:flex xl:bottom-auto xl:top-4' : 'flex md:bottom-auto md:top-4'}`}>
                                         <button onClick={(e) => { e.stopPropagation(); zoomOut(0.2); }} className="w-11 h-11 md:w-auto md:h-auto flex items-center justify-center shrink-0 hover:text-blue-400 outline-none transition-colors" title="Zoom Out" aria-label="Zoom out">
                                             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
                                                 <circle cx="11" cy="11" r="8"></circle>
@@ -403,13 +410,13 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                                                 const val = parseFloat(e.target.value);
                                                 setSliderValue(val);
 
-                                                if (instance) {
+                                                if (instance?.wrapperComponent) {
                                                     const { scale: S1, positionX: px, positionY: py } = instance.transformState;
                                                     const S2 = val;
 
-                                                    // Pivot to keep screen center stationary
-                                                    const cx = window.innerWidth / 2;
-                                                    const cy = window.innerHeight / 2;
+                                                    // Pivot to keep wrapper center stationary
+                                                    const cx = instance.wrapperComponent.clientWidth / 2;
+                                                    const cy = instance.wrapperComponent.clientHeight / 2;
 
                                                     const newX = cx - (cx - px) * (S2 / S1);
                                                     const newY = cy - (cy - py) * (S2 / S1);
@@ -462,7 +469,7 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 </div>
             </div>
 
-            <ModalInfoPanel item={item} infoOpen={infoOpen} onDismiss={() => setInfoOpen(false)} onClose={onClose} />
+            <ModalInfoPanel key={item.id} item={item} infoOpen={infoOpen} onDismiss={() => setInfoOpen(false)} onClose={onClose} />
         </div>
     );
 }

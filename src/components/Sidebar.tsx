@@ -20,6 +20,7 @@ import {
     toggleTheme,
     toggleRecursive,
     fetchMetadata,
+    metaErrorStore,
     scanStateStore,
     attachScanMonitor,
     startLibraryRescan,
@@ -73,8 +74,13 @@ const FolderItem = ({ folder, depth = 0 }: { folder: Folder, depth?: number }) =
         setExpanded(!expanded);
     };
 
+    const [locking, setLocking] = useState(false);
+    const [lockError, setLockError] = useState(false);
     const handleRelock = async (e: React.MouseEvent) => {
         e.stopPropagation();
+        if (locking) return;
+        setLocking(true);
+        setLockError(false);
         try {
             const res = await fetch('/api/lock', {
                 method: 'POST',
@@ -84,9 +90,13 @@ const FolderItem = ({ folder, depth = 0 }: { folder: Folder, depth?: number }) =
             const data = await res.json();
             if (res.ok && data.success) {
                 markFoldersLocked(data.lockedIds || [folder.id]);
+            } else {
+                setLockError(true);
             }
-        } catch (err) {
-            console.error('Failed to lock folder', err);
+        } catch {
+            setLockError(true);
+        } finally {
+            setLocking(false);
         }
     };
 
@@ -103,7 +113,7 @@ const FolderItem = ({ folder, depth = 0 }: { folder: Folder, depth?: number }) =
                     </button>
                 ) : <span className="w-4 shrink-0" />}
                 <button type="button" className="flex flex-1 min-w-0 items-center text-left py-1.5"
-                    aria-current={isActive ? 'page' : undefined} onClick={() => setFolderId(folder.id)}>
+                    aria-current={isActive ? 'page' : undefined} onClick={() => { setFolderId(folder.id); setSidebarOpen(false); }}>
                     <svg
                         className={`w-4 h-4 mr-2 shrink-0 ${isActive ? 'fill-white' : eagleColor(folder.iconColor) ? '' : 'fill-blue-400'}`}
                         style={!isActive && eagleColor(folder.iconColor) ? { fill: eagleColor(folder.iconColor)! } : undefined}
@@ -117,13 +127,15 @@ const FolderItem = ({ folder, depth = 0 }: { folder: Folder, depth?: number }) =
                     <button type="button"
                         className="ml-auto p-0.5 rounded opacity-60 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 transition-opacity"
                         onClick={handleRelock}
+                        disabled={locking} aria-busy={locking}
                         title="Lock folder"
                         aria-label="Lock folder"
                     >
-                        <UnlockedIcon />
+                        {locking ? '…' : <UnlockedIcon />}
                     </button>
                 )}
             </div>
+            {lockError && isUnlockedRoot && <p role="alert" className="px-4 text-xs text-red-500">Could not lock {folder.name}. Try again.</p>}
             {hasChildren && expanded && (
                 <div>
                     {sortFoldersByName(folder.children).map(child => (
@@ -193,6 +205,16 @@ export default function Sidebar() {
     const theme = useStore(themeStore); // Use global theme state
     const isDarkMode = theme === 'dark';
 
+    const metaError = useStore(metaErrorStore);
+    React.useEffect(() => {
+        if (!mobile || !isOpen) return;
+        const dismiss = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setSidebarOpen(false);
+        };
+        document.addEventListener('keydown', dismiss);
+        return () => document.removeEventListener('keydown', dismiss);
+    }, [mobile, isOpen]);
+
     // Initial Data Fetch
     React.useEffect(() => {
         fetchMetadata();
@@ -200,7 +222,7 @@ export default function Sidebar() {
 
     return (
         <>
-            <div id="library-sidebar" ref={node => { if (node) node.inert = mobile && !isOpen; }} className={`sidebar fixed md:relative top-0 left-0 h-screen w-64 bg-zinc-50 dark:bg-zinc-950 border-r border-zinc-200 dark:border-zinc-800 z-50 flex flex-col transition-transform duration-300 transform ${isOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 select-none font-sans shrink-0`}>
+            <div id="library-sidebar" ref={node => { if (node) node.inert = mobile && !isOpen; }} className={`sidebar fixed md:relative top-0 left-0 h-full w-64 bg-zinc-50 dark:bg-zinc-950 border-r border-zinc-200 dark:border-zinc-800 z-50 flex flex-col transition-transform duration-300 transform ${isOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 select-none font-sans shrink-0`}>
 
                 {/* Header / Logo */}
                 <div className="flex items-center h-16 px-4 shrink-0">
@@ -208,6 +230,13 @@ export default function Sidebar() {
                         <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
                     </div>
                     <span className="font-bold text-lg text-zinc-800 dark:text-zinc-100 tracking-tight">Library Viewer</span>
+                    <button type="button" className="ml-auto md:hidden p-2 text-xl" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)}>×</button>
+                </div>
+                <div aria-live="polite">
+                    {metaError && <div className="flex items-center gap-2 px-4 py-2 text-xs">
+                        {metaError}
+                        <button type="button" className="underline" onClick={() => void fetchMetadata()}>Retry</button>
+                    </div>}
                 </div>
 
                 <div className="flex-1 overflow-y-auto py-2 custom-scrollbar">
@@ -223,7 +252,7 @@ export default function Sidebar() {
                             <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${!filters.folderId && !filters.specialFilter ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
                                 aria-current={!filters.folderId && !filters.specialFilter ? 'page' : undefined}
-                                onClick={() => clearFilters()}
+                                onClick={() => { clearFilters(); setSidebarOpen(false); }}
                             >
                                 <AllIcon /><span className="ml-3 font-medium">All</span>
                             </button>
@@ -231,7 +260,7 @@ export default function Sidebar() {
                             <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${filters.specialFilter === 'uncategorized' ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
                                 aria-current={filters.specialFilter === 'uncategorized' ? 'page' : undefined}
-                                onClick={() => setSpecialFilter('uncategorized')}
+                                onClick={() => { setSpecialFilter('uncategorized'); setSidebarOpen(false); }}
                             >
                                 <UncategorizedIcon /><span className="ml-3 font-medium">Uncategorized</span>
                             </button>
@@ -239,7 +268,7 @@ export default function Sidebar() {
                             <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${filters.specialFilter === 'untagged' ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
                                 aria-current={filters.specialFilter === 'untagged' ? 'page' : undefined}
-                                onClick={() => setSpecialFilter('untagged')}
+                                onClick={() => { setSpecialFilter('untagged'); setSidebarOpen(false); }}
                             >
                                 <UntaggedIcon /><span className="ml-3 font-medium">Untagged</span>
                             </button>
@@ -247,7 +276,7 @@ export default function Sidebar() {
                             <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${filters.specialFilter === 'random' ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
                                 aria-current={filters.specialFilter === 'random' ? 'page' : undefined}
-                                onClick={() => setSpecialFilter('random')}
+                                onClick={() => { setSpecialFilter('random'); setSidebarOpen(false); }}
                             >
                                 <RandomIcon /><span className="ml-3 font-medium">Random</span>
                             </button>
@@ -255,7 +284,7 @@ export default function Sidebar() {
                             <button type="button"
                                 className={`flex items-center px-4 py-2 mx-2 rounded-md cursor-pointer transition-colors text-sm ${filters.specialFilter === 'trash' ? 'bg-blue-600 text-white' : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'}`}
                                 aria-current={filters.specialFilter === 'trash' ? 'page' : undefined}
-                                onClick={() => setSpecialFilter('trash')}
+                                onClick={() => { setSpecialFilter('trash'); setSidebarOpen(false); }}
                             >
                                 <TrashIcon /><span className="ml-3 font-medium">Trash</span>
                             </button>
