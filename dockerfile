@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM oven/bun:1.3.6 AS builder
+FROM oven/bun:1.5.0 AS builder
 WORKDIR /app
 
 # Copy dependency files
@@ -17,7 +17,7 @@ COPY public ./public
 RUN bun run build
 
 # Stage 2: Production runtime
-FROM oven/bun:1.3.6-slim AS production
+FROM oven/bun:1.5.0-slim AS production
 WORKDIR /app
 
 # Set production environment variables
