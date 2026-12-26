@@ -37,13 +37,14 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Test
-        run: bun test
-
-      # Build must precede the type check: scripts/start.ts imports
-      # ../dist/server/entry.mjs, which only exists after a build.
+      # Build must precede both tests and the type check: the built-server E2E
+      # suite and scripts/start.ts use ../dist/server/entry.mjs, which only
+      # exists after a build, and CI fails if that file is missing.
       - name: Build
         run: bun run build
+
+      - name: Test
+        run: bun test
 
       - name: Type check
         run: bunx astro check

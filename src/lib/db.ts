@@ -7,6 +7,7 @@ import { EventEmitter } from 'events';
 import { deleteItemCache, shutdownExiftool } from './thumbnailUtils';
 import { ensureSchema } from './schema';
 import { publishLockSnapshot } from './lockSnapshot';
+import { parseFolderMembership } from './itemAccess';
 import { LibraryIndexer, type Logger } from './scan';
 import { createWatcherRouter, isHiddenLibraryPath, isLibraryReadable } from './watcherEvents';
 import { createScanService, runCleanupSteps, safeEmit } from './scanLifecycle';
@@ -124,6 +125,9 @@ export function updateTagCache() {
         folderCache.tagCounts = {};
         return;
     }
+    // Runs after every successful lock load and scan, so a library that was not
+    // mounted at boot gets live updates once it shows up
+    recoverWatcher();
     try {
         const rows = db.query("SELECT tags, folders FROM items WHERE COALESCE(isDeleted, 0) = 0").all() as { tags: string; folders: string }[];
         const lockedIds = folderCache.lockedFolderIds;
@@ -132,8 +136,9 @@ export function updateTagCache() {
             try {
                 // Don't leak tags from items inside locked folders
                 if (lockedIds.size) {
-                    const folders = JSON.parse(row.folders || '[]');
-                    if (Array.isArray(folders) && folders.some((f: string) => lockedIds.has(f))) return;
+                    const folders = parseFolderMembership(row.folders);
+                    // Unknown membership may be a locked one: fail closed
+                    if (!folders || folders.some(f => lockedIds.has(f))) return;
                 }
                 const tags = JSON.parse(row.tags);
                 if (Array.isArray(tags)) tags.forEach((t: string) => { counts[t] = (counts[t] || 0) + 1; });
@@ -302,6 +307,16 @@ export function startLibraryWatcher(): FSWatcher | undefined {
         global.libraryWatcher = watcher;
     }
     return global.libraryWatcher;
+}
+
+/** Starts the watcher if it is enabled and not running yet; never throws. */
+function recoverWatcher() {
+    if (process.env.DISABLE_WATCHER === 'true' || global.libraryWatcher) return;
+    try {
+        startLibraryWatcher();
+    } catch (error) {
+        reportError("[WATCHER ERROR] Could not start the watcher:", error);
+    }
 }
 
 // The built server, `astro dev` and `astro preview` all load this module on demand

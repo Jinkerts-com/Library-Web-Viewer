@@ -942,7 +942,7 @@ describe("generate_thumbnails.ts (subprocess, bounded by timeouts)", () => {
         expect(dbClosed(cwd)).toBe(true);
     }, CLI_TIMEOUT * 2);
 
-    test("a processing failure that returns null stays a skip when its error reporter throws -> exit 0", async () => {
+    test("a corrupt image processing failure reports partial exit 2 even when its error reporter throws", async () => {
         fx.writeRootMetadata();
         await writeImageItem("A");
         fx.writeItem("CORRUPT");
@@ -953,10 +953,8 @@ describe("generate_thumbnails.ts (subprocess, bounded by timeouts)", () => {
         const r = await runThumbs(cwd, fx.libraryPath, "reporter");
 
         expect(r.timedOut).toBe(false);
-        expect(r.code).toBe(EXIT_CODES.SUCCESS);
-        expect(r.output).toContain("Skipped: 1");
-        expect(r.output).toContain("Errors: 0");
-        expect(r.output).not.toContain("Failed CORRUPT");
+        expect(r.code).toBe(EXIT_CODES.PARTIAL);
+        expect(r.output).toContain("Errors: 1");
         expect(cached(cwd, "A")).toBe(true);
         expect(cached(cwd, "CORRUPT")).toBe(false);
     }, CLI_TIMEOUT * 2);

@@ -76,7 +76,9 @@ export function ensureSchema(db: Database, log: (msg: string) => void = () => { 
     db.run(`CREATE INDEX IF NOT EXISTS idx_mod_time ON items(modificationTime)`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_btime ON items(btime)`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_name ON items(name)`);
-    db.run(`CREATE INDEX IF NOT EXISTS idx_description ON items(description)`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_items_name_nocase ON items(name COLLATE NOCASE)`);
+    // Nothing queries by description alone (search goes through items_fts)
+    db.run(`DROP INDEX IF EXISTS idx_description`);
     ensureDerivedIndexes(db, log);
     log("Indices ensured.");
 }

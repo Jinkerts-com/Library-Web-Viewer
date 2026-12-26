@@ -9,7 +9,7 @@ import { unlockCookie } from '../src/lib/unlock';
 
 const folderTree: FolderNode[] = [
     { id: "open", children: [{ id: "openChild", children: [] }] },
-    { id: "secret", children: [] }
+    { id: "secret", password: "pw", children: [] }
 ];
 
 const opened: Database[] = [];
@@ -37,7 +37,7 @@ function setup(opts: { locked?: string[]; logs?: any[][]; db?: ItemsHandlerDeps[
         db.query(`INSERT INTO items (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).run(...keys.map(k => row[k] as any));
     };
     const get = async (query = "", cookieIds: string[] = []) => {
-        const cookie = cookieIds.map(i => unlockCookie(i).split(';')[0]).join('; ');
+        const cookie = cookieIds.map(i => unlockCookie(i, { password: "pw" }).split(';')[0]).join('; ');
         const res = await handler({ request: new Request(`http://localhost/api/items?${query}`, cookie ? { headers: { cookie } } : {}) } as any) as Response;
         return { res, body: await res.json() as any };
     };

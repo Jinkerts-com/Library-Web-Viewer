@@ -96,8 +96,9 @@ export function expireUnlockCookie(folderId: string, { secure = false }: CookieO
 }
 
 // Folder ids whose unlock cookies carry a valid signature. When `passwordFor`
-// is supplied, a password-bound cookie must match the folder's CURRENT stored
-// password (so changing/removing it invalidates cookies issued earlier).
+// is supplied, the folder must still have a password and the cookie must be
+// bound to that CURRENT one (so changing/removing it invalidates cookies issued
+// earlier, even with the bound suffix stripped).
 export function getUnlockedFolderIds(
     request: Request,
     passwordFor?: (folderId: string) => string | null | undefined
@@ -122,11 +123,10 @@ export function getUnlockedFolderIds(
             const dot = value.indexOf('.');
             const legacy = dot === -1 ? value : value.slice(0, dot);
             if (!verifyLegacyFolderId(folderId, legacy)) continue;
-            const password = passwordFor?.(folderId);
-            if (typeof password === 'string' && password.length > 0) {
+            if (passwordFor) {
+                const password = passwordFor(folderId);
+                if (typeof password !== 'string' || !password) continue;
                 if (dot === -1 || !verifyBoundFolderId(folderId, password, value.slice(dot + 1))) continue;
-            } else if (dot !== -1 && passwordFor) {
-                continue;
             }
             ids.add(folderId);
         }

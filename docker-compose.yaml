@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   library-web-viewer:
     image: ghcr.io/jinkerts-com/library-web-viewer:latest
@@ -17,10 +15,19 @@ services:
       - THUMBNAIL_HEIGHT=400
       - THUMBNAIL_QUALITY=80
 
-      # NOTE: ALLOWED_HOSTS only affects the development server (bun run dev). It does NOT
-      # restrict access to this container. To limit who can reach it, publish the port on a
-      # specific interface (e.g. "127.0.0.1:4321:4321"), use a firewall/VPN, or put a reverse
-      # proxy in front that rejects unexpected Host names.
+      # Optional: comma-separated hostnames accepted in the Host header (DNS rebinding
+      # protection). Unset/empty = any host. Enforced by the production server in this
+      # container; /api/health is exempt so the healthcheck below still works when the
+      # allowlist rejects other hostnames.
+      # - ALLOWED_HOSTS=library.example.com
+
+      # Optional: concurrent /api/status/stream (SSE) connections per process, 1-1000.
+      # Default 50; excess connections get HTTP 503 with Retry-After: 5.
+      # - SSE_MAX_CONNECTIONS=50
+
+      # Optional: listener headroom before Node's leak warning fires, 10-1000.
+      # Default 100; not a connection limit (SSE_MAX_CONNECTIONS is the connection cap).
+      # - SSE_MAX_LISTENERS=100
     healthcheck:
       # Same probe as the image's HEALTHCHECK (the slim image has no curl/wget).
       # Uses the container's HOST and PORT (defaults 0.0.0.0 / 4321); IPv6 hosts are bracketed.

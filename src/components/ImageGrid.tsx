@@ -316,7 +316,7 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
     };
 
     return (
-        <div ref={containerRef} className="w-full min-h-screen p-4">
+        <div ref={containerRef} className="w-full min-h-full p-4">
             {isLockedView ? (
                 <LockScreen key={protectedFolder?.id ?? filters.folderId} protectedFolder={protectedFolder} />
             ) : items.length === 0 && gridError ? (
@@ -359,7 +359,7 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
             )}
 
             <div id="react-sentinel" className="h-10 w-full flex justify-center items-center mt-4">
-                {loading && <div className="border-4 border-zinc-200 border-t-blue-500 rounded-full w-8 h-8 animate-spin" />}
+                {loading && <div role="status"><span className="sr-only">Loading items</span><div className="border-4 border-zinc-200 border-t-blue-500 rounded-full w-8 h-8 animate-spin" /></div>}
                 {gridError && items.length > 0 && (
                     <div className="flex items-center gap-3 text-sm text-zinc-600 dark:text-zinc-400" role="alert">
                         <span>{gridError.message}</span>

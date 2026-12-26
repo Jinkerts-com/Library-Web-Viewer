@@ -26,10 +26,12 @@ export default function TagFilterPopover({ open, onOpenChange }: TagFilterPopove
     const allTags = useStore(tagsStore);
     const tagsGroups = useStore(tagsGroupsStore);
     const [tagSearch, setTagSearch] = useState('');
-    const [activeTagCategory, setActiveTagCategory] = useState('all');
+    const [requestedCategory, setActiveTagCategory] = useState('all');
     const tagCounts = useStore(tagCountsStore);
     const relevantTags = useStore(relevantTagsStore);
     const relevantTagCounts = useStore(relevantTagCountsStore);
+    const includedSet = React.useMemo(() => new Set(filters.includedTags), [filters.includedTags]);
+    const excludedSet = React.useMemo(() => new Set(filters.excludedTags), [filters.excludedTags]);
     const activeTagCount = filters.includedTags.length + filters.excludedTags.length;
     const hasTagFilter = activeTagCount > 0;
 
@@ -43,7 +45,7 @@ export default function TagFilterPopover({ open, onOpenChange }: TagFilterPopove
         const countOf = (tag: string) => relevantTagCounts ? (relevantTagCounts[tag] || 0) : (tagCounts[tag] || 0);
         const groupedTagSet = new Set(tagsGroups.flatMap(g => g.tags));
         const otherTags = scopedTags.filter(t => !groupedTagSet.has(t));
-        const selectedTags = [...filters.includedTags, ...filters.excludedTags.filter(t => !filters.includedTags.includes(t))];
+        const selectedTags = [...filters.includedTags, ...filters.excludedTags.filter(t => !includedSet.has(t))];
 
         // Tags take their color from the group they belong to
         const tagColorMap = new Map<string, string>();
@@ -61,6 +63,7 @@ export default function TagFilterPopover({ open, onOpenChange }: TagFilterPopove
             ...(otherTags.length ? [{ id: 'other', name: 'Other', count: otherTags.length }] : [])
         ];
 
+        const activeTagCategory = categories.some(cat => cat.id === requestedCategory) ? requestedCategory : 'all';
         let baseTags: string[];
         if (activeTagCategory === 'selected') baseTags = selectedTags;
         else if (activeTagCategory === 'other') baseTags = otherTags;
@@ -70,7 +73,7 @@ export default function TagFilterPopover({ open, onOpenChange }: TagFilterPopove
         } else baseTags = scopedTags;
 
         const visibleTags = baseTags.filter(t => t.toLowerCase().includes(search));
-        const allSelected = visibleTags.length > 0 && visibleTags.every(t => filters.includedTags.includes(t));
+        const allSelected = visibleTags.length > 0 && visibleTags.every(t => includedSet.has(t));
 
         const toggleSelectAll = () => {
             const included = new Set(filters.includedTags);
@@ -80,8 +83,7 @@ export default function TagFilterPopover({ open, onOpenChange }: TagFilterPopove
             } else {
                 visibleTags.forEach(t => { included.add(t); excluded.delete(t); });
             }
-            filtersStore.setKey('includedTags', Array.from(included));
-            filtersStore.setKey('excludedTags', Array.from(excluded));
+            filtersStore.set({ ...filtersStore.get(), includedTags: [...included], excludedTags: [...excluded] });
         };
 
         return (
@@ -156,7 +158,7 @@ export default function TagFilterPopover({ open, onOpenChange }: TagFilterPopove
                                     key={tag}
                                     label={tag}
                                     count={countOf(tag)}
-                                    state={filters.excludedTags.includes(tag) ? 'excluded' : filters.includedTags.includes(tag) ? 'included' : 'neutral'}
+                                    state={excludedSet.has(tag) ? 'excluded' : includedSet.has(tag) ? 'included' : 'neutral'}
                                     onToggle={() => toggleTag(tag)}
                                     onExclude={() => toggleTagExclude(tag)}
                                     icon={

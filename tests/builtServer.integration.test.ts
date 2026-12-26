@@ -11,13 +11,19 @@ import path from 'node:path';
  * working directory with a disposable Eagle-style `.library` fixture, so the
  * workspace `db/` and any real library are never touched.
  *
- * If the server has not been built yet the suite is skipped rather than
- * failing unrelated test runs.
+ * Locally, if the server has not been built yet the suite is skipped rather
+ * than failing unrelated test runs. In CI (`CI=true`) a missing build is a
+ * failure: the workflows must build before running tests so this suite runs.
  */
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const SERVER_ENTRY = path.join(REPO_ROOT, 'dist', 'server', 'entry.mjs');
 const HAS_BUILT_SERVER = fs.existsSync(SERVER_ENTRY);
+if (process.env.CI === 'true' && !HAS_BUILT_SERVER) {
+    throw new Error(
+        `Built server is missing at ${SERVER_ENTRY}. CI must run "bun run build" before "bun test".`
+    );
+}
 const describeBuilt = HAS_BUILT_SERVER ? describe : describe.skip;
 
 const SECRET_FOLDER_ID = 'FOLDER_SECRET';

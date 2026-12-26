@@ -75,7 +75,17 @@ function safeSourcePath(imagesRoot: string, itemFolder: string, fileName: string
     }
 }
 
-export async function generateThumbnail(itemId: string): Promise<Buffer | null> {
+export interface GenerateThumbnailOptions {
+    /**
+     * When true, processing and cache-write failures reject instead of resolving
+     * to null. Used by the CLI so failed items produce exit code 2 rather than
+     * being silently skipped; HTTP routes keep the default placeholder fallback.
+     */
+    throwOnError?: boolean;
+}
+
+export async function generateThumbnail(itemId: string, options: GenerateThumbnailOptions = {}): Promise<Buffer | null> {
+    const strict = options.throwOnError === true;
     if (!libraryPath || !isSafeItemId(itemId)) return null;
 
     const cacheFilePath = resolveCacheFile(CACHE_DIR, itemId);
@@ -86,6 +96,7 @@ export async function generateThumbnail(itemId: string): Promise<Buffer | null> 
             return await fs.promises.readFile(cacheFilePath);
         } catch (e) {
             reportError(`Error reading cache for ${itemId}:`, e);
+            if (strict) throw e;
         }
     }
 
@@ -93,7 +104,7 @@ export async function generateThumbnail(itemId: string): Promise<Buffer | null> 
     const itemFolder = resolveItemDir(libraryPath, itemId);
     if (!itemFolder || !fs.existsSync(itemFolder)) return null;
 
-    return coordinator.generate('thumbnail', itemId, cacheFilePath, async () => {
+    const buffer = await coordinator.generate('thumbnail', itemId, cacheFilePath, async () => {
         try {
             const files = (await fs.promises.readdir(itemFolder)).sort();
             let sourceFile = files.find(f => isLibraryThumbnailFile(f));
@@ -118,9 +129,20 @@ export async function generateThumbnail(itemId: string): Promise<Buffer | null> 
                 .toBuffer();
         } catch (error) {
             reportError(`Error processing thumbnail for ${itemId}:`, error);
+            if (strict) throw error;
             return null;
         }
     });
+
+    // The coordinator reports cache write failures but does not reject; in strict
+    // mode verify the cache actually landed so CLI runs count the item as failed.
+    if (strict && buffer && !fs.existsSync(cacheFilePath)) {
+        const error = new Error(`Failed to write thumbnail cache for ${itemId}`);
+        reportError(`Error processing thumbnail for ${itemId}:`, error);
+        throw error;
+    }
+
+    return buffer;
 }
 
 export async function generatePreview(itemId: string, originalExt: string): Promise<Buffer | null> {

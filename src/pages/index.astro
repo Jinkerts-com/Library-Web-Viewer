@@ -20,7 +20,7 @@ const defaultTheme = parseEnvTheme(process.env.VIEWER_THEME);
     <title>Library Web Viewer</title>
   </head>
 
-  <body class="bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden h-screen w-full flex transition-colors duration-200">
+  <body class="bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 overflow-hidden h-[100dvh] w-full flex transition-colors duration-200">
     {/* Sidebar is fixed width or flex item */}
     <Sidebar client:load />
 

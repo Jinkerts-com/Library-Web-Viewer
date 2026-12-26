@@ -11,8 +11,8 @@ import { createOriginalHandler, createPreviewHandler, createThumbnailHandler } f
 
 // Tree: root(locked) > child(inherits lock) > grandchild ; sibling(locked) ; open(unlocked)
 const folders: FolderNode[] = [
-    { id: "root", children: [{ id: "child", children: [{ id: "grand", children: [] }] }] },
-    { id: "sibling", children: [] },
+    { id: "root", password: "pw", children: [{ id: "child", password: "pw", children: [{ id: "grand", children: [] }] }] },
+    { id: "sibling", password: "pw", children: [] },
     { id: "open", children: [] }
 ];
 const lockedFolderIds = new Set(["root", "child", "grand", "sibling"]);
@@ -32,7 +32,7 @@ function makeDeps(ready = true): AccessDeps & { state: LockState } {
 }
 
 function req(...unlocked: string[]): Request {
-    const cookie = unlocked.map(id => unlockCookie(id).split(';')[0]).join('; ');
+    const cookie = unlocked.map(id => unlockCookie(id, { password: "pw" }).split(';')[0]).join('; ');
     return new Request("http://localhost/x", cookie ? { headers: { cookie } } : {});
 }
 

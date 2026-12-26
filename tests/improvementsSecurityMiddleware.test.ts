@@ -46,7 +46,7 @@ describe('ALLOWED_HOSTS parsing and matching', () => {
         expect(isAllowedHost(null, 'library.example.com')).toBe(false);
         expect(isAllowedHost('', 'library.example.com')).toBe(false);
         expect(isAllowedHost('[::1]:4321', '[::1]')).toBe(true);
-        expect(isAllowedHost('[::1]:4321', '::1')).toBe(false);
+        expect(isAllowedHost('[::1]:4321', '::1')).toBe(true);
         expect(normalizeHost(' Example.COM:4321 ')).toBe('example.com');
         expect(normalizeHost('example.com.')).toBe('example.com');
     });

@@ -53,6 +53,15 @@ export default function Header() {
     const [isTagPopoverOpen, setIsTagPopoverOpen] = useState(false);
     const [isColorPopoverOpen, setIsColorPopoverOpen] = useState(false);
     const [isViewOptionsOpen, setIsViewOptionsOpen] = useState(false);
+    useEffect(() => {
+        if (!isViewOptionsOpen) return;
+        const dismiss = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') setIsViewOptionsOpen(false);
+        };
+        document.addEventListener('keydown', dismiss);
+        return () => document.removeEventListener('keydown', dismiss);
+    }, [isViewOptionsOpen]);
+
     const popoverRef = useRef<HTMLDivElement>(null);
     const colorPopoverRef = useRef<HTMLDivElement>(null);
 
@@ -350,15 +359,15 @@ export default function Header() {
                     {isViewOptionsOpen && (
                         <>
                             <div className="fixed inset-0 z-40 bg-transparent" onClick={() => setIsViewOptionsOpen(false)}></div>
-                            <div className="absolute top-12 right-0 w-64 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-xl rounded-lg p-4 z-50 flex flex-col gap-4">
+                            <div className="absolute top-12 right-0 w-64 max-h-[calc(100dvh-5rem)] overflow-y-auto bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-xl rounded-lg p-4 z-50 flex flex-col gap-4">
 
                                 {/* Layout Section */}
                                 <div>
                                     <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider block mb-2">Layout</span>
                                     <div className="flex bg-zinc-100 dark:bg-zinc-800 rounded p-1 w-full">
-                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'masonry' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('masonry')}>Waterfall</button>
-                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'justified' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('justified')}>Justified</button>
-                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'grid' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} onClick={() => setLayout('grid')}>Grid</button>
+                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'masonry' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} aria-pressed={layout === 'masonry'} onClick={() => setLayout('masonry')}>Waterfall</button>
+                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'justified' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} aria-pressed={layout === 'justified'} onClick={() => setLayout('justified')}>Justified</button>
+                                        <button type="button" className={`flex-1 py-1.5 rounded text-xs font-medium ${layout === 'grid' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`} aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}>Grid</button>
                                     </div>
                                 </div>
 
@@ -437,12 +446,14 @@ export default function Header() {
                                     <div className="flex bg-zinc-100 dark:bg-zinc-800 rounded p-1 w-full">
                                         <button type="button"
                                             className={`flex-1 py-1.5 rounded text-xs font-medium ${theme === 'light' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`}
+                                            aria-pressed={theme === 'light'}
                                             onClick={() => theme !== 'light' && toggleTheme()}
                                         >
                                             Light
                                         </button>
                                         <button type="button"
                                             className={`flex-1 py-1.5 rounded text-xs font-medium ${theme === 'dark' ? 'bg-white dark:bg-zinc-800 shadow text-blue-500' : 'text-zinc-600 dark:text-zinc-400'}`}
+                                            aria-pressed={theme === 'dark'}
                                             onClick={() => theme !== 'dark' && toggleTheme()}
                                         >
                                             Dark

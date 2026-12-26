@@ -67,8 +67,6 @@ The application is published as a Docker image and can be self-hosted via Docker
 Create a `docker-compose.yaml` file:
 
 ```yaml
-version: '3.8'
-
 services:
   library-web-viewer:
     image: ghcr.io/jinkerts-com/library-web-viewer:latest
@@ -89,13 +87,23 @@ services:
       # Optional initial theme: DARK (default) or LIGHT, case-insensitive
       - VIEWER_THEME=DARK
 
-      # NOTE: ALLOWED_HOSTS only affects the development server (bun run dev). It does NOT
-      # restrict access to this container. To limit who can reach it, publish the port on a
-      # specific interface (e.g. "127.0.0.1:4321:4321"), use a firewall/VPN, or put a reverse
-      # proxy in front that rejects unexpected Host names.
+      # Optional: comma-separated hostnames accepted in the Host header (DNS rebinding
+      # protection). Unset/empty = any host. Enforced by the production server in this
+      # container; /api/health is exempt so the healthcheck below still works when the
+      # allowlist rejects other hostnames.
+      # - ALLOWED_HOSTS=library.example.com
+
+      # Optional: concurrent /api/status/stream (SSE) connections per process, 1-1000.
+      # Default 50; excess connections get HTTP 503 with Retry-After: 5.
+      # - SSE_MAX_CONNECTIONS=50
+
+      # Optional: listener headroom before Node's leak warning fires, 10-1000.
+      # Default 100; not a connection limit (SSE_MAX_CONNECTIONS is the connection cap).
+      # - SSE_MAX_LISTENERS=100
     healthcheck:
       # Same probe as the image's HEALTHCHECK (the slim image has no curl/wget).
-      # Uses the container's PORT (default 4321); keep it in sync if you override PORT.
+      # Uses the container's HOST and PORT (defaults 0.0.0.0 / 4321); IPv6 hosts are bracketed.
+      # If you override PORT, set it in the container environment and match the port mapping.
       test: ["CMD", "bun", "-e", "const h=process.env.HOST;const a=!h||h==='0.0.0.0'?'127.0.0.1':h==='::'?'[::1]':h.includes(':')&&h[0]!=='['?'['+h+']':h;fetch('http://'+a+':'+(process.env.PORT||4321)+'/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
@@ -130,7 +138,7 @@ docker run -d \
 ```
 
 ### Health check
-`GET /api/health` is a lightweight readiness probe (the image's `HEALTHCHECK` and the compose `healthcheck` use it). It checks only that the library directory is configured and readable and that the index database answers a trivial query; it never scans, counts items or writes. A scan in progress is **not** unhealthy, and an empty library is healthy.
+`GET /api/health` is a lightweight readiness probe (the image's `HEALTHCHECK` and the compose `healthcheck` use it). It checks only that the library directory is configured and readable and that the index database answers a trivial query; it never scans, counts items or writes. A scan in progress is **not** unhealthy, and an empty library is healthy. `/api/health` is exempt from `ALLOWED_HOSTS` so the container probe keeps working even when the allowlist rejects other hostnames.
 
 - Ready: HTTP `200` with `{"status":"ok","checks":{"library":"ok","database":"ok"}}`.
 - Not ready: HTTP `503` with the same shape and `unavailable` / `not_configured` for the failing check. The body never contains filesystem paths or error text; details are written to the server log.
@@ -171,7 +179,9 @@ Environment variables for the server (all optional except `LIBRARY_PATH`; see `.
 - `HOST` / `PORT`: bind address (default `0.0.0.0`) and port (default `4321`); the `--host` / `--port` flags override them. In Docker these are set to `0.0.0.0` / `4321` by the image; change the published port in `ports:` rather than `PORT`. The healthcheck already reads the container's own `PORT`, but it runs as a separate process whose environment launch flags such as `--port` cannot change, so if you override the port, set it via the container environment (`PORT`) and make the container-side port mapping match.
 - `VIEWER_THEME=DARK|LIGHT`: initial viewer theme (case-insensitive; invalid or unset means dark). A theme already saved in the browser by the theme toggle overrides it. It is read per request, so restarting the server or container is enough (no rebuild). **Note:** the viewer previously defaulted to light for first-time visitors; the built-in default is now dark, so set `VIEWER_THEME=LIGHT` to keep the old look.
 - `VERBOSE=true`: verbose logging (the `setup`, `update` and `rebuild` scripts enable it themselves).
-- `ALLOWED_HOSTS`: **development server only** (`bun run dev`). It is not read by the production server or the Docker image and does not restrict access there; see Request protection below.
+- `ALLOWED_HOSTS`: comma-separated hostnames accepted in the `Host` header, providing DNS rebinding protection. Unset or empty allows any host (the default for self-hosted LAN use). Enforced by the production server (`bun run start` and the Docker image) and passed to the dev server as Vite's `allowedHosts`; requests with other hostnames get HTTP `403`. `/api/health` is exempt so Docker healthchecks still work when the allowlist rejects other hostnames. See Request protection below.
+- `SSE_MAX_CONNECTIONS`: maximum concurrent `/api/status/stream` (SSE) connections per process (default `50`, clamped to `1`-`1000`; invalid values fall back to the default). When the cap is reached, new streams get HTTP `503` with `Retry-After: 5` and `Cache-Control: no-store`. This is a real connection limit, unlike `SSE_MAX_LISTENERS`.
+- `SSE_MAX_LISTENERS`: listener headroom before Node's leak warning fires (default `100`, clamped to `10`-`1000`); not a connection limit. See Performance and capacity below.
 
 ## Request protection
 
@@ -180,7 +190,7 @@ These are defense-in-depth measures, **not authentication**; there is no account
 - **Rate limits** (HTTP 429 with a `Retry-After` header): `POST /api/unlock` (default 10 attempts per client per 60 s, to slow password guessing) and `POST /api/scan` (default 5 per client per 60 s). Scans also have a global cooldown (default 10 s after one starts or finishes; a running scan still answers `409`). Blocks expire on their own, and tracked clients are capped (10,000) so memory stays bounded. Tune with `UNLOCK_RATE_LIMIT`, `UNLOCK_RATE_WINDOW_SECONDS`, `SCAN_RATE_LIMIT`, `SCAN_RATE_WINDOW_SECONDS`, `SCAN_COOLDOWN_SECONDS` (see `.env.example`). Counters live in the server process; multiple instances do not share them.
 - **Client address**: the address of the TCP connection as reported by the server adapter. `X-Forwarded-For` and similar headers are deliberately ignored because any client can forge them. Behind a reverse proxy all requests therefore share the proxy's address (one bucket); there is no trusted-proxy option.
 - **Same-origin checks** on `POST /api/scan`, `/api/unlock` and `/api/lock` (HTTP 403): a request is rejected if it sends `Sec-Fetch-Site: cross-site` or `same-site`, or an `Origin` that does not match the `Host` it was addressed to (a `Referer` is checked the same way only when neither `Origin` nor `Sec-Fetch-Site` is sent). A matching `Origin`/`Referer` is **not** mandatory: requests with `Sec-Fetch-Site: same-origin` or `none` and no `Origin` are accepted, and so are requests with **no** `Origin`, `Referer` or `Sec-Fetch-Site` at all (curl, scripts), since they are not subject to cross-site request forgery; all of them are still rate limited.
-- **DNS rebinding**: these checks do **not** prevent DNS rebinding in production. `ALLOWED_HOSTS` is a **development-only** setting (it is passed to the dev server's `allowedHosts`) and the production server (`bun run start`) does not enforce a hostname allowlist. If the viewer is reachable by anything you do not trust, restrict it at the network level (bind to `127.0.0.1` or a specific interface with `--host`, firewall the port) and/or put it behind a reverse proxy that rejects unexpected `Host` names.
+- **DNS rebinding**: `ALLOWED_HOSTS` is enforced in production (middleware in `bun run start` and the Docker image, as well as the dev server's `allowedHosts`) and is the DNS rebinding protection: when set, requests whose `Host` header does not match a listed hostname get HTTP `403`. Unset or empty allows any host; `/api/health` is exempt so container healthchecks keep working. Because the allowlist only restricts the `Host` header, if the viewer is reachable by anything you do not trust also restrict it at the network level (bind to `127.0.0.1` or a specific interface with `--host`, firewall the port) and/or put it behind a reverse proxy.
 - **Cookies**: the folder-unlock cookie is a session cookie (no expiry). It is marked `Secure` automatically on HTTPS requests; plain-HTTP LAN access is unaffected. Behind a TLS-terminating proxy (the app only sees HTTP) set `COOKIE_SECURE=true`; set `COOKIE_SECURE=false` to never add the attribute. Leave it unset for plain-HTTP LAN use. `X-Forwarded-Proto` is not trusted.
 - Lock metadata that failed to load is retried at most every few seconds instead of on every request, and a library with no folders is initialized once, not rescanned on every metadata request.
 
@@ -190,7 +200,7 @@ These are defense-in-depth measures, **not authentication**; there is no account
 
 **Watcher polling.** The watcher uses chokidar with `usePolling: true` (file-system events are unreliable on network shares/NAS and Docker bind mounts) and polls every `WATCH_POLL_INTERVAL_MS` (default `2000`, allowed `500`-`60000`; invalid values fall back to the default and out-of-range values are clamped). Polling stats every watched file each interval, so CPU and I/O (and NAS wake-ups) grow with the number of files in `images/`; on a large library or slow share raise the interval (changes are then noticed up to that much later). Polling cost was not benchmarked on a real NAS or on large libraries; only the numbers below were measured.
 
-**Scan-status stream.** Each open `/api/status/stream` connection holds one `progress` and one `complete` listener plus a 15 s heartbeat timer, all released on abort, cancel or enqueue failure (cleanup is idempotent). Node warns when one event has more than 10 listeners, so the cap is raised to a bounded `SSE_MAX_LISTENERS` (default `100`, clamped to `10`-`1000`). It is not a connection limit and is never set to unlimited, so a genuine leak still produces `MaxListenersExceededWarning`; `tests/sseLifecycle.test.ts` asserts that listener, timer and abort-listener counts return to baseline after repeated open/abort/cancel cycles.
+**Scan-status stream.** Each open `/api/status/stream` connection holds one `progress` and one `complete` listener plus a 15 s heartbeat timer, all released on abort, cancel or enqueue failure (cleanup is idempotent). The number of concurrent streams is capped by `SSE_MAX_CONNECTIONS` (default `50`, clamped to `1`-`1000`); once the cap is reached, new connections get HTTP `503` with `Retry-After: 5` and `Cache-Control: no-store`. Node warns when one event has more than 10 listeners, so the listener cap is raised to a bounded `SSE_MAX_LISTENERS` (default `100`, clamped to `10`-`1000`). It is not a connection limit and is never set to unlimited, so a genuine leak still produces `MaxListenersExceededWarning`; `tests/sseLifecycle.test.ts` asserts that listener, timer and abort-listener counts return to baseline after repeated open/abort/cancel cycles.
 
 **Measured numbers** (Windows 11 desktop, 16-thread desktop CPU, Bun 1.3.6, `db/` on a local drive, library on a mapped network share; indicative single runs):
 
