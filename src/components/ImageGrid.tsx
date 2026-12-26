@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Masonry from 'react-masonry-css';
 import Modal from './Modal';
+import { selectionModeStore, selectedIdsStore, toggleSelectItem, selectRange, selectAllLoaded, clearSelection } from '../stores/libraryStore';
 import { useStore } from '@nanostores/react';
 import { findProtectedFolder } from '../lib/folderPaths';
 import { foldersStore, filtersStore, layoutStore, zoomLevelStore, lockedFoldersStore, unlockedFoldersStore, relevantTagsStore, relevantTagCountsStore, libraryReadyStore, gridRevisionStore, fetchMetadata, shapeCountsStore, typeCountsStore, type FilterState } from '../stores/libraryStore';
@@ -128,6 +129,63 @@ interface ImageGridProps {
     initialLayout?: string;
 }
 
+const MAX_ZIP_BATCH_SIZE = 200;
+
+function BulkActions({ ids, orderedIds }: { ids: string[]; orderedIds: string[] }) {
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    async function download() {
+        setLoading(true);
+        setError(null);
+        try {
+            const batches: string[][] = [];
+            for (let i = 0; i < ids.length; i += MAX_ZIP_BATCH_SIZE) {
+                batches.push(ids.slice(i, i + MAX_ZIP_BATCH_SIZE));
+            }
+            for (let i = 0; i < batches.length; i++) {
+                const response = await fetch('/api/download-zip', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids: batches[i] }),
+                });
+                if (!response.ok) {
+                    if (response.status === 404) throw new Error('No accessible files found in selection.');
+                    if (response.status === 413) throw new Error('Selection request too large.');
+                    throw new Error(`Download failed (${response.status}).`);
+                }
+                const url = URL.createObjectURL(await response.blob());
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = batches.length === 1
+                    ? 'library-selection.zip'
+                    : `library-selection-part-${i + 1}.zip`;
+                try {
+                    link.click();
+                } finally {
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }
+            }
+        } catch (err) {
+            setError(err instanceof Error && err.message ? err.message : 'Download failed. Try again.');
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    return (
+        <div role="group" aria-label="Selection actions" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 flex w-max max-w-[95vw] flex-wrap items-center justify-center gap-2 rounded-2xl bg-zinc-900 p-2 text-xs font-medium text-white shadow-xl ring-1 ring-white/15 dark:bg-zinc-800">
+            <span className="px-2" aria-live="polite">{ids.length} selected</span>
+            <button type="button" className="rounded-lg p-2 hover:bg-white/10" onClick={() => selectAllLoaded(orderedIds)}>Select All</button>
+            <button type="button" className="rounded-lg p-2 hover:bg-white/10" onClick={clearSelection}>Clear</button>
+            <button type="button" disabled={loading} className="rounded-lg bg-blue-600 px-3 py-2 hover:bg-blue-500 disabled:opacity-60" onClick={download}>
+                {loading ? 'Downloading…' : 'Download ZIP'}
+            </button>
+            {error && <span role="alert" className="basis-full text-center text-red-300">{error}</span>}
+        </div>
+    );
+}
+
 export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps) {
     const filters = useStore(filtersStore);
     const layout = useStore(layoutStore);
@@ -151,6 +209,11 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
     const controllerRef = useRef<GridRequestController<Item> | null>(null);
     const facetKeysRef = useRef<{ shape: string | null; type: string | null }>({ shape: null, type: null });
     const { items, loading, error: gridError, hasMore } = grid;
+    const selectionMode = useStore(selectionModeStore);
+    const selectedIds = useStore(selectedIdsStore);
+    const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
+    const orderedIds = useMemo(() => items.map(item => item.id), [items]);
+    useEffect(() => clearSelection(), [filters.folderId, filters.specialFilter]);
 
     // Modal selection is tracked by id so it can't point at a different item
     // after the result set changes; it closes if the item is no longer present.
@@ -435,13 +498,24 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
         const isHighPriority = index < 4;
 
         return (
-            <button type="button"
+            <div
                 key={item.id}
                 className={`grid-item block w-full group relative overflow-hidden rounded-lg shadow-sm hover:shadow-md cursor-pointer bg-zinc-200 dark:bg-zinc-800 transition-all duration-200 ${layout === 'masonry' ? 'mb-4' : ''}`}
-                onClick={() => handleItemClick(item)}
                 style={style}
             >
-                <span className="absolute inset-0 border-2 border-transparent group-hover:border-blue-500 rounded-lg z-10 pointer-events-none transition-colors"></span>
+                <input type="checkbox" aria-label={`Select ${item.name}`} checked={selected.has(item.id)}
+                    onChange={event => {
+                        if ((event.nativeEvent as MouseEvent).shiftKey) selectRange(orderedIds, item.id);
+                        else toggleSelectItem(item.id);
+                    }}
+                    className={`absolute left-1.5 top-1.5 z-10 size-5 cursor-pointer accent-blue-600 shadow-sm transition-opacity ${selectionMode || selected.has(item.id) ? '' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`} />
+                <button type="button" className="block w-full h-full cursor-pointer" onClick={event => {
+                    if (event.shiftKey) selectRange(orderedIds, item.id);
+                    else if (selectionMode || event.ctrlKey || event.metaKey) toggleSelectItem(item.id);
+                    else handleItemClick(item);
+                }}>
+                <span className={`absolute inset-0 rounded-lg pointer-events-none transition-colors ${selected.has(item.id)
+                    ? 'ring-2 ring-inset ring-blue-500' : 'border-2 border-transparent group-hover:border-blue-500'}`}></span>
 
                 <img
                     src={thumbUrl}
@@ -477,12 +551,14 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
                 <span className="absolute bottom-1 right-1 px-1.5 py-0.5 bg-black/60 rounded text-[10px] text-white font-medium uppercase opacity-0 group-hover:opacity-100 transition-opacity">
                     {item.ext}
                 </span>
-            </button>
+                </button>
+            </div>
         );
     };
 
     return (
         <div ref={containerRef} className="w-full min-h-full p-4">
+            {selectedIds.length > 0 && !isLockedView && <BulkActions ids={selectedIds} orderedIds={orderedIds} />}
             {isLockedView ? (
                 <LockScreen key={protectedFolder?.id ?? filters.folderId} protectedFolder={protectedFolder} />
             ) : items.length === 0 && gridError ? (
