@@ -24,6 +24,12 @@ const INITIAL_GRID_STATE: GridState<Item> = {
     items: [], loading: false, error: null, hasMore: true, page: 1, totalItems: null, generation: 0, enabled: true,
 };
 
+// The negative left margin cancels the first column's padding (pl-4).
+export function masonryColumns(width: number, zoom: number, gap = 16): number {
+    const target = zoom > 0 ? zoom : 200;
+    return Math.max(1, Math.floor((width + gap) / (target + gap)));
+}
+
 interface ImageGridProps {
     initialLayout?: string;
 }
@@ -68,14 +74,22 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
     }
     const nav = navRef.current;
 
-    // Measured content width, needed to compute justified rows
+    // Measured content width, shared by masonry and justified rows
     const containerRef = useRef<HTMLDivElement>(null);
     const [containerWidth, setContainerWidth] = useState(0);
 
     useEffect(() => {
         const el = containerRef.current;
         if (!el) return;
-        setContainerWidth(el.clientWidth - 32); // minus p-4 padding
+        const measure = () => {
+            const style = window.getComputedStyle(el);
+            setContainerWidth(Math.max(0, el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)));
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') {
+            window.addEventListener('resize', measure);
+            return () => window.removeEventListener('resize', measure);
+        }
         const observer = new ResizeObserver(entries => {
             setContainerWidth(entries[0].contentRect.width);
         });
@@ -199,21 +213,6 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
         : selectedItemIndex > 0 ? items[selectedItemIndex - 1]
         : !hasMore && items.length > 1 ? items[items.length - 1] : null;
 
-    const getBreakpointCols = (zoomVal: number) => {
-        const targetWidth = zoomVal || 200;
-        return {
-            default: Math.max(1, Math.floor(1920 / targetWidth)),
-            2560: Math.max(1, Math.floor(2560 / targetWidth)),
-            1920: Math.max(1, Math.floor(1920 / targetWidth)),
-            1600: Math.max(1, Math.floor(1600 / targetWidth)),
-            1366: Math.max(1, Math.floor(1366 / targetWidth)),
-            1024: Math.max(1, Math.floor(1024 / targetWidth)),
-            768: Math.max(1, Math.floor(768 / targetWidth)),
-            500: Math.max(1, Math.floor(500 / targetWidth))
-        };
-    };
-
-    const breakpointColumnsObj = useMemo(() => getBreakpointCols(zoom), [zoom]);
 
     // Justified layout: pack items into rows at their real aspect ratios, then
     // scale each row's height so it exactly fills the container width (no
@@ -351,7 +350,7 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
                 </div>
             ) : (
                 <Masonry
-                    breakpointCols={breakpointColumnsObj}
+                    breakpointCols={masonryColumns(containerWidth, zoom)}
                     className="flex w-auto -ml-4"
                     columnClassName="pl-4 bg-clip-padding"
                 >

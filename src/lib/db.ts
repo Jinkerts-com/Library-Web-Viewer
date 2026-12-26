@@ -291,7 +291,19 @@ const watcherRouter = createWatcherRouter({
     logger: indexerLogger
 });
 
-if (!global.libraryWatcher) {
-    initWatcher();
-    global.libraryWatcher = watcher;
+/**
+ * Starts the real-time watcher. Idempotent, including across dev-server module
+ * reloads (the instance is kept on `global`); no-op after closeResources().
+ */
+export function startLibraryWatcher(): FSWatcher | undefined {
+    if (closed) return undefined;
+    if (!global.libraryWatcher) {
+        initWatcher();
+        global.libraryWatcher = watcher;
+    }
+    return global.libraryWatcher;
 }
+
+// The built server, `astro dev` and `astro preview` all load this module on demand
+// and have no other startup hook, so watching stays on unless a process opts out.
+if (process.env.DISABLE_WATCHER !== 'true') startLibraryWatcher();

@@ -151,7 +151,7 @@ export function FacetFilterChip({ label, activeCount, open, onOpenChange, onClea
                     </div>
                     <div className="overflow-y-auto p-1.5">{children}</div>
                     <div className="px-3 py-1.5 border-t border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-500">
-                        Click to include. Right-click or Alt-click to exclude.
+                        Select a row to include. Use −, right-click or Alt-click to exclude.
                     </div>
                 </div>
             )}
@@ -167,12 +167,13 @@ interface RowProps {
     onToggle: () => void;
     onExclude: () => void;
     /** Extra control after the count (e.g. the Custom expander). */
+    icon?: React.ReactNode;
     trailing?: React.ReactNode;
     /** Content under the row (e.g. the Custom ratio editor). */
     children?: React.ReactNode;
 }
 
-export function FacetRow({ label, count, state, onToggle, onExclude, trailing, children }: RowProps) {
+export function FacetRow({ label, count, state, onToggle, onExclude, icon, trailing, children }: RowProps) {
     const excluded = state === 'excluded';
     return (
         <li
@@ -189,17 +190,36 @@ export function FacetRow({ label, count, state, onToggle, onExclude, trailing, c
                         className="peer sr-only"
                         checked={state === 'included'}
                         onChange={onToggle}
+                        onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                                e.preventDefault();
+                                onToggle();
+                            }
+                        }}
                     />
                     <div className={`w-4 h-4 shrink-0 border rounded flex items-center justify-center peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-1 dark:peer-focus-visible:ring-offset-zinc-900 ${state === 'included' ? 'bg-blue-500 border-blue-500' : excluded ? 'bg-red-500 border-red-500' : 'border-zinc-400'}`}>
                         {state === 'included' && <svg className="w-3 h-3 text-white fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" /></svg>}
                         {excluded && <svg className="w-3 h-3 text-white fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>}
                     </div>
+                    {icon}
                     <span className={`text-sm flex-1 truncate ${excluded ? 'text-zinc-400 line-through' : 'text-zinc-700 dark:text-zinc-300'}`}>{label}</span>
                     {excluded && <span className="sr-only">Excluded</span>}
                 </label>
                 <span className="text-xs text-zinc-500 tabular-nums shrink-0 min-w-[2rem] text-right" aria-label={count === null ? 'count unavailable' : `${count.toLocaleString()} items`}>
                     {formatCount(count)}
                 </span>
+                <button
+                    type="button"
+                    aria-label={`Exclude ${label}`}
+                    aria-pressed={excluded}
+                    title={excluded ? 'Remove exclusion' : 'Exclude'}
+                    onClick={onExclude}
+                    className={`shrink-0 w-9 h-9 rounded text-lg leading-none ${excluded
+                        ? 'bg-red-500 text-white'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:bg-red-100 dark:hover:bg-red-950'}`}
+                >
+                    −
+                </button>
                 {trailing}
             </div>
             {children}

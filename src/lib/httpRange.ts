@@ -15,6 +15,38 @@
  *  - Numbers beyond Number.MAX_SAFE_INTEGER are treated as "infinitely large".
  */
 
+export interface IfRangeValidators {
+    /** Current strong entity-tag, including its quotes. */
+    etag?: string | null;
+    /** Current Last-Modified as epoch milliseconds. */
+    lastModifiedMs?: number | null;
+}
+
+/**
+ * RFC 9110 13.1.5 If-Range validation. Returns true when no If-Range header is present,
+ * or when its value matches the current representation validator:
+ *  - entity-tag: strong comparison only (weak W/ tags never match);
+ *  - HTTP-date: matches Last-Modified at HTTP-date second resolution.
+ * A malformed or non-matching value returns false so the caller ignores Range and serves 200.
+ */
+export function ifRangeMatches(ifRange: string | null | undefined, validators: IfRangeValidators): boolean {
+    if (ifRange == null) return true;
+    const value = ifRange.trim();
+    if (value === '') return false;
+
+    if (value.startsWith('W/') || value.startsWith('"')) {
+        if (value.startsWith('W/')) return false;
+        const current = validators.etag?.trim();
+        if (!current || current.startsWith('W/')) return false;
+        return value === current;
+    }
+
+    const date = Date.parse(value);
+    if (!Number.isFinite(date)) return false;
+    if (validators.lastModifiedMs == null || !Number.isFinite(validators.lastModifiedMs)) return false;
+    return Math.floor(date / 1000) === Math.floor(validators.lastModifiedMs / 1000);
+}
+
 export interface ByteRange {
     /** Inclusive offsets. */
     start: number;

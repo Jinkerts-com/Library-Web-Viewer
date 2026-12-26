@@ -8,7 +8,7 @@ import { Readable } from 'stream';
 import { getMimeType, isActiveContentType, safetyHeaders } from './mime';
 import { attachmentDisposition } from './contentDisposition';
 import { parseOriginalPath } from './originalPath';
-import { contentRangeHeader, parseRange, unsatisfiableContentRange } from './httpRange';
+import { contentRangeHeader, ifRangeMatches, parseRange, unsatisfiableContentRange } from './httpRange';
 import { nonThrowingLogger } from './scan';
 import { contentEtag, fileEtag, isNotModified, notModifiedResponse, validatorHeaders } from './mediaCache';
 
@@ -153,7 +153,8 @@ export function createOriginalHandler(
 
             // Range is only defined for GET (RFC 9110 14.2): HEAD (and anything else) gets
             // the full-response decision. Malformed/multi-range headers also fall through to 200.
-            const decision = request.method === 'GET'
+            // If-Range is checked first (RFC 9110 13.1.5): a mismatch ignores Range -> full 200.
+            const decision = request.method === 'GET' && ifRangeMatches(request.headers.get('if-range'), validators)
                 ? parseRange(request.headers.get('range'), fileSize)
                 : ({ kind: 'full' } as const);
             if (decision.kind === 'unsatisfiable') {
