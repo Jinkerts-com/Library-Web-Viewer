@@ -119,6 +119,7 @@ export function buildItemsUrl(filters: FilterState, page: number, limit: number 
         ...(filters.search && { search: filters.search }),
         ...(filters.folderId && { folderId: filters.folderId }),
         ...(filters.specialFilter && { specialFilter: filters.specialFilter }),
+        ...(filters.specialFilter === 'random' && filters.randomSeed && { seed: filters.randomSeed }),
         ...(filters.color && { color: filters.color }),
         ...(filters.colorAccuracy !== undefined && { colorAccuracy: filters.colorAccuracy.toString() }),
         recursive: filters.recursive ? 'true' : 'false',

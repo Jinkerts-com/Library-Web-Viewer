@@ -21,7 +21,9 @@ export function ensureSchema(db: Database, log: (msg: string) => void = () => { 
       star INTEGER,
       duration REAL,
       isDeleted INTEGER,
-      last_scanned INTEGER
+      last_scanned INTEGER,
+      meta_mtime INTEGER,
+      meta_size INTEGER
     )`);
 
     try {
@@ -50,6 +52,16 @@ export function ensureSchema(db: Database, log: (msg: string) => void = () => { 
     if (needsRescan) {
         db.run("UPDATE items SET last_scanned = 0");
         console.log("Schema updated with new sort columns; items will be refreshed on next scan.");
+    }
+
+    // metadata.json mtime/size as last indexed (change detection). Existing rows stay NULL,
+    // which the next scan treats as "re-read", so no last_scanned reset is needed.
+    for (const column of ["meta_mtime", "meta_size"]) {
+        try {
+            db.run(`ALTER TABLE items ADD COLUMN ${column} INTEGER`);
+            log(`Migration: Added '${column}' column.`);
+        } catch (e) {
+        }
     }
 
     db.run(`CREATE INDEX IF NOT EXISTS idx_mod_time ON items(modificationTime)`);

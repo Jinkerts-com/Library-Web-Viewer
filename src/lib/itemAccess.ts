@@ -75,7 +75,11 @@ export function effectiveLockedFolderIds(state: LockState, unlocked: Iterable<st
 
 /** Locked-folder set for a request (cookie-aware); null when lock metadata is not ready. */
 export function lockedFolderIdsForRequest(state: LockState, request: Request): Set<string> | null {
-    return effectiveLockedFolderIds(state, getUnlockedFolderIds(request));
+    const unlocked = getUnlockedFolderIds(request, (id) => {
+        const folder = findFolder(state.folders, id);
+        return typeof folder?.password === 'string' ? folder.password : null;
+    });
+    return effectiveLockedFolderIds(state, unlocked);
 }
 
 /** Resolves the id to a DB row, then checks folder locks. Must run before any media or cache access. */

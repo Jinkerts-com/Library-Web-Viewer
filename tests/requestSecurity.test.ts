@@ -526,7 +526,7 @@ describe('meta initialization', () => {
         cache.lockedFolderIds = new Set(['L', 'L2']);
         cache.lastUpdated = 1;
         const m = makeMeta(cache, async () => { });
-        const cookie = `unlocked_L=${signFolderId('L')}`;
+        const cookie = `unlocked_L=${signFolderId('L', b64('pw'))}`;
         const body = await (await m.handler({ request: new Request(`http://${HOST}/api/meta`, { headers: { cookie } }) })).json();
         expect(JSON.stringify(body)).not.toContain(b64('pw'));
         expect(body.folders[0]).toMatchObject({ id: 'L', hasPassword: true, passwordTips: 'hint' });

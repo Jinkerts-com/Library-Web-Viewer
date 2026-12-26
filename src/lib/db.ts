@@ -98,7 +98,26 @@ export let folderCache: FolderCache = {
     lastUpdated: 0
 };
 
+/** Longest a watcher-originated change waits before the tag cache reflects it. */
+export const TAG_CACHE_DEBOUNCE_MS = 200;
+let tagCacheTimer: ReturnType<typeof setTimeout> | undefined;
+
+function cancelScheduledTagCacheUpdate() {
+    clearTimeout(tagCacheTimer);
+    tagCacheTimer = undefined;
+}
+
+/**
+ * Coalesces bursts of watcher events into one full-table pass. An already pending
+ * update is not pushed back, so a continuous stream of events cannot starve it.
+ */
+export function scheduleTagCacheUpdate() {
+    tagCacheTimer ??= setTimeout(updateTagCache, TAG_CACHE_DEBOUNCE_MS);
+}
+
+/** Immediate refresh (lock publish, scan completion); supersedes any scheduled one. */
 export function updateTagCache() {
+    cancelScheduledTagCacheUpdate();
     // Fail closed: until lock metadata has loaded, which tags are private is unknown
     if (folderCache.lastUpdated === 0) {
         folderCache.allTags = [];
@@ -144,6 +163,7 @@ const indexer = new LibraryIndexer({
     libraryPath,
     invalidateCache: deleteItemCache,
     logger: indexerLogger,
+    requireLibraryMetadata: true,
     onProgress: ({ scannedCount, total }) => {
         safeEmit(scanEmitter, 'progress', { scannedCount, total, isScanning: true, status: 'scanning' }, indexerLogger);
     },
@@ -160,7 +180,7 @@ const indexer = new LibraryIndexer({
         verboseLog("Loaded global metadata.json. Folders count:", folderCache.folders.length, "Tag Groups:", folderCache.tagsGroups.length);
         return true;
     },
-    onIndexChanged: updateTagCache
+    onIndexChanged: (source) => source === 'scan' ? updateTagCache() : scheduleTagCacheUpdate()
 });
 
 const scanService = createScanService({
@@ -195,6 +215,7 @@ export async function closeResources(): Promise<void> {
             global.libraryWatcher = undefined;
             await w?.close();
         }],
+        ["tag cache timer", cancelScheduledTagCacheUpdate],
         ["indexer", () => indexer.dispose()],
         ["database", () => db.close()],
         ["exiftool", () => shutdownExiftool()]

@@ -36,6 +36,7 @@ export interface FilterState {
     sortBy: SortBy;
     sortOrder: SortOrder;
     specialFilter: 'uncategorized' | 'untagged' | 'random' | 'trash' | null;
+    randomSeed?: string | null;
     recursive: boolean;
     includedShapes: ShapeKey[];
     excludedShapes: ShapeKey[];
@@ -70,7 +71,7 @@ export const zoomLevelStore = atom<number>(200); // Pixels, e.g. 50 to 350
 export const recentColorsStore = atom<string[]>([]); // Array of hex codes
 
 // Filter Map
-export const filtersStore = map<FilterState>({
+export const filtersStore = map<FilterState & { randomSeed: string | null }>({
     search: '',
     folderId: null,
     includedTags: [],
@@ -81,6 +82,7 @@ export const filtersStore = map<FilterState>({
     sortBy: 'modificationTime',
     sortOrder: 'desc',
     specialFilter: null,
+    randomSeed: null,
     recursive: false,
     includedShapes: [],
     excludedShapes: [],
@@ -183,7 +185,7 @@ export function setSearch(search: string) {
 }
 
 export function setFolderId(folderId: string | null) {
-    filtersStore.set({ ...filtersStore.get(), folderId, specialFilter: null });
+    filtersStore.set({ ...filtersStore.get(), folderId, specialFilter: null, randomSeed: null });
 }
 
 export function setSortBy(sortBy: SortBy) {
@@ -271,18 +273,37 @@ export function setCustomRatio(ratio: CustomRatio) {
 }
 
 export function clearFilters() {
+    setSpecialFilter(null);
+}
+
+/** Switch view and reset filters. Selecting Random again reshuffles (always a new seed). */
+export function setSpecialFilter(specialFilter: FilterState['specialFilter']) {
+    const max = 2147483647;
+    let randomSeed: string | null = null;
+    if (specialFilter === 'random') {
+        const seed = Math.floor(Math.random() * max) + 1;
+        randomSeed = String(seed) === filtersStore.get().randomSeed ? String(seed % max + 1) : String(seed);
+    }
+    resetFilters({ folderId: null, specialFilter, randomSeed });
+}
+
+/** Reset search and filters but stay in the current folder / special view. */
+export function clearActiveFilters() {
+    resetFilters({});
+}
+
+function resetFilters(view: Partial<Pick<FilterState, 'folderId' | 'specialFilter' | 'randomSeed'>>) {
     // One update for every reset field (sort preferences are kept: they are
     // usually persistent choices)
     filtersStore.set({
         ...filtersStore.get(),
         search: '',
-        folderId: null,
+        ...view,
         includedTags: [],
         excludedTags: [],
         tagRule: 'all',
         color: null,
         colorAccuracy: 60,
-        specialFilter: null,
         includedShapes: [],
         excludedShapes: [],
         customRatio: DEFAULT_CUSTOM_RATIO,

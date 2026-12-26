@@ -8,14 +8,47 @@ declare global {
 }
 const secret: Buffer = globalThis.__unlockSecret ?? (globalThis.__unlockSecret = crypto.randomBytes(32));
 
-export function signFolderId(folderId: string): string {
+export function hashFolderPassword(password: string | null | undefined): string {
+    return typeof password === 'string'
+        ? crypto.createHash('sha256').update(password).digest('hex')
+        : '';
+}
+
+function legacyFolderSignature(folderId: string): string {
     return crypto.createHmac('sha256', secret).update(folderId).digest('hex');
 }
 
-function verifyFolderId(folderId: string, signature: string): boolean {
-    const expected = Buffer.from(signFolderId(folderId));
-    const actual = Buffer.from(signature);
+function boundFolderSignature(folderId: string, password: string | null | undefined): string {
+    return crypto.createHmac('sha256', secret)
+        .update(folderId + '\0' + hashFolderPassword(password))
+        .digest('hex');
+}
+
+/**
+ * Signs a folder id. The legacy HMAC over just the id remains as the first
+ * component for existing callers and cookie compatibility; when the folder's
+ * current stored password is supplied, a second password-bound HMAC is
+ * appended so changing/removing the password invalidates the cookie.
+ */
+export function signFolderId(folderId: string, password?: string | null): string {
+    const legacy = legacyFolderSignature(folderId);
+    return password === undefined
+        ? legacy
+        : `${legacy}.${boundFolderSignature(folderId, password)}`;
+}
+
+function timedSafeEqualHex(expectedHex: string, actualHex: string): boolean {
+    const expected = Buffer.from(expectedHex);
+    const actual = Buffer.from(actualHex);
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
+function verifyLegacyFolderId(folderId: string, signature: string): boolean {
+    return timedSafeEqualHex(legacyFolderSignature(folderId), signature);
+}
+
+function verifyBoundFolderId(folderId: string, password: string | null | undefined, signature: string): boolean {
+    return timedSafeEqualHex(boundFolderSignature(folderId, password), signature);
 }
 
 // Constant-time comparison that doesn't leak password length
@@ -30,6 +63,8 @@ const COOKIE_PREFIX = 'unlocked_';
 export interface CookieOptions {
     /** Adds the `Secure` attribute. Only for HTTPS: browsers drop Secure cookies set over plain HTTP. */
     secure?: boolean;
+    /** The folder's current stored password; binds the cookie so password changes invalidate it. */
+    password?: string | null;
 }
 
 /**
@@ -52,16 +87,21 @@ export function shouldUseSecureCookie(request: Request, env: Record<string, stri
 }
 
 // No Max-Age/Expires: these are session cookies, as before
-export function unlockCookie(folderId: string, { secure = false }: CookieOptions = {}): string {
-    return `${COOKIE_PREFIX}${encodeURIComponent(folderId)}=${signFolderId(folderId)}; HttpOnly; Path=/; SameSite=Lax${secure ? '; Secure' : ''}`;
+export function unlockCookie(folderId: string, { secure = false, password }: CookieOptions = {}): string {
+    return `${COOKIE_PREFIX}${encodeURIComponent(folderId)}=${signFolderId(folderId, password)}; HttpOnly; Path=/; SameSite=Lax${secure ? '; Secure' : ''}`;
 }
 
 export function expireUnlockCookie(folderId: string, { secure = false }: CookieOptions = {}): string {
     return `${COOKIE_PREFIX}${encodeURIComponent(folderId)}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
 }
 
-// Folder ids whose unlock cookies carry a valid signature
-export function getUnlockedFolderIds(request: Request): Set<string> {
+// Folder ids whose unlock cookies carry a valid signature. When `passwordFor`
+// is supplied, a password-bound cookie must match the folder's CURRENT stored
+// password (so changing/removing it invalidates cookies issued earlier).
+export function getUnlockedFolderIds(
+    request: Request,
+    passwordFor?: (folderId: string) => string | null | undefined
+): Set<string> {
     const ids = new Set<string>();
     const cookieHeader = request.headers.get('cookie');
     if (!cookieHeader) return ids;
@@ -79,7 +119,16 @@ export function getUnlockedFolderIds(request: Request): Set<string> {
             } catch {
                 continue;
             }
-            if (verifyFolderId(folderId, value)) ids.add(folderId);
+            const dot = value.indexOf('.');
+            const legacy = dot === -1 ? value : value.slice(0, dot);
+            if (!verifyLegacyFolderId(folderId, legacy)) continue;
+            const password = passwordFor?.(folderId);
+            if (typeof password === 'string' && password.length > 0) {
+                if (dot === -1 || !verifyBoundFolderId(folderId, password, value.slice(dot + 1))) continue;
+            } else if (dot !== -1 && passwordFor) {
+                continue;
+            }
+            ids.add(folderId);
         }
     }
     return ids;

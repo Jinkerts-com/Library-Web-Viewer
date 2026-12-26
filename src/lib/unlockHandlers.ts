@@ -91,7 +91,7 @@ export function createUnlockHandler<F extends FolderLike>({ guard, findFolder, s
         const unlockedIds = Array.from(subtreeIds(folder));
 
         return json({ success: true, unlockedIds }, 200, {
-            'Set-Cookie': unlockCookie(folderId, { secure: shouldUseSecureCookie(request) })
+            'Set-Cookie': unlockCookie(folderId, { secure: shouldUseSecureCookie(request), password: folder.password })
         });
     };
 }
@@ -119,7 +119,7 @@ export function createLockHandler<F extends FolderLike>({ guard, findFolder, sub
         const lockedIds = Array.from(subtreeIds(folder));
 
         // Subfolders unlocked on their own hold their own cookies: expire those too
-        const held = getUnlockedFolderIds(request);
+        const held = getUnlockedFolderIds(request, (id) => findFolder(id)?.password);
         const secure = shouldUseSecureCookie(request);
         const response = json({ success: true, lockedIds }, 200);
         for (const id of new Set([folderId, ...lockedIds.filter(id => held.has(id))])) {
