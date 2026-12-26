@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "bun --bun astro dev",
     "build": "astro build",
+    "compile": "bun run scripts/compile.ts",
     "preview": "astro preview",
     "test": "bun test",
     "start": "bun run scripts/start.ts",
@@ -32,7 +33,7 @@
     "react-dom": "^18.3.1",
     "react-masonry-css": "^1.0.16",
     "react-zoom-pan-pinch": "^3.7.0",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.3.0"
   },
   "devDependencies": {

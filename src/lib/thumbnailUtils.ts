@@ -2,7 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
-import { exiftool } from 'exiftool-vendored';
+import { ExifTool, exiftoolPath as discoverExiftoolPath } from 'exiftool-vendored';
 import { libraryPath } from './db';
 import { isSafeItemId, resolveCacheFile, resolveItemDir, realFileInside, isAuxiliaryItemFile, isLibraryThumbnailFile } from './mediaPaths';
 import { MediaGenerationCoordinator, resolveThumbnailSettings } from './mediaCache';
@@ -30,9 +30,87 @@ function reportError(...args: any[]) {
     try { console.error(...args); } catch { }
 }
 
+/** Upper bound per ExifTool task and process spawn, so a stuck process cannot starve the generation queue. */
+const EXIFTOOL_TIMEOUT_MS = 10_000;
+
+let exiftool: ExifTool | undefined;
+let exiftoolShutDown = false;
+let warnedMissingExiftool = false;
+
+function isFile(file: string): boolean {
+    try {
+        return fs.statSync(file).isFile();
+    } catch {
+        return false;
+    }
+}
+
+/** EXIFTOOL_PATH, else a vendor/exiftool sidecar, else exiftool-vendored discovery (dev/Docker). */
+async function resolveExiftoolPath(): Promise<string | null> {
+    // An explicit path is authoritative: a wrong one is reported, never silently replaced
+    const explicit = process.env.EXIFTOOL_PATH;
+    if (explicit) return path.resolve(explicit);
+
+    const binary = process.platform === 'win32' ? 'exiftool.exe' : 'exiftool';
+    for (const root of [process.cwd(), path.dirname(process.execPath)]) {
+        const sidecar = path.join(root, 'vendor', 'exiftool', binary);
+        if (isFile(sidecar)) return sidecar;
+    }
+
+    try {
+        return await discoverExiftoolPath();
+    } catch {
+        return null;
+    }
+}
+
+/** The lazily created ExifTool instance, or null when no binary exists on disk (warns once). */
+async function getExiftool(): Promise<ExifTool | null> {
+    if (exiftoolShutDown) return null;
+
+    const binaryPath = exiftool ? await exiftool.exiftoolPath() : await resolveExiftoolPath();
+    if (!binaryPath || !isFile(binaryPath)) {
+        if (!warnedMissingExiftool) {
+            warnedMissingExiftool = true;
+            try {
+                console.warn(`[THUMBNAILS] ExifTool binary not found${binaryPath ? ` at ${binaryPath}` : ''}; RAW previews fall back to the library thumbnail. Set EXIFTOOL_PATH or add vendor/exiftool/.`);
+            } catch { }
+        }
+        return null;
+    }
+
+    // No await between check and assignment, so concurrent callers share one instance
+    exiftool ??= new ExifTool({
+        exiftoolPath: binaryPath,
+        taskTimeoutMillis: EXIFTOOL_TIMEOUT_MS,
+        spawnTimeoutMillis: EXIFTOOL_TIMEOUT_MS,
+        taskRetries: 0
+    });
+    return exiftool;
+}
+
 /** Ends the shared ExifTool child process (safe if it was never started); CLI scripts call this on shutdown. */
 export async function shutdownExiftool(): Promise<void> {
-    await exiftool.end();
+    exiftoolShutDown = true;
+    await exiftool?.end();
+}
+
+/** Tries each embedded-image tag in turn; a timeout ends the attempts so one item cannot hold a slot repeatedly. */
+async function extractEmbeddedPreview(tool: ExifTool, source: string, dest: string): Promise<boolean> {
+    const attempts = [
+        () => tool.extractPreview(source, dest),
+        () => tool.extractJpgFromRaw(source, dest),
+        () => tool.extractThumbnail(source, dest)
+    ];
+    for (const attempt of attempts) {
+        try {
+            await attempt();
+            return true;
+        } catch (e: any) {
+            if (/timeout|timed out/i.test(String(e?.message))) throw e;
+        }
+    }
+    return false;
 }
 
 /** Last-modified time (epoch ms) of an item's cached thumbnail/preview, or null when not cached. */
@@ -199,30 +277,16 @@ async function producePreview(itemId: string, originalExt: string, imagesPath: s
                 const tempRawPreviewPath = path.join(PREVIEW_CACHE_DIR, `_temp_exiftool_preview_${itemId}_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`);
 
                 try {
-                    let extracted = false;
-                    try {
-                        await exiftool.extractPreview(filePath, tempRawPreviewPath);
-                        extracted = true;
-                    } catch (e1) {
-                        try {
-                            await exiftool.extractJpgFromRaw(filePath, tempRawPreviewPath);
-                            extracted = true;
-                        } catch (e2) {
-                            try {
-                                await exiftool.extractThumbnail(filePath, tempRawPreviewPath);
-                                extracted = true;
-                            } catch (e3) {
-                            }
-                        }
-                    }
+                    const tool = await getExiftool();
+                    const extracted = tool !== null && await extractEmbeddedPreview(tool, filePath, tempRawPreviewPath);
 
-                    if (extracted && fs.existsSync(tempRawPreviewPath)) {
+                    if (tool && extracted && fs.existsSync(tempRawPreviewPath)) {
                         // Read into memory before Sharp so Windows can release the temp file promptly.
                         const rawBuffer = await fs.promises.readFile(tempRawPreviewPath);
 
                         let rotationAngle: number | undefined = undefined;
                         try {
-                            const tags = await exiftool.readRaw(filePath) as any;
+                            const tags = await tool.readRaw(filePath) as any;
                             const orientationStr = String(tags.Orientation || '');
                             if (orientationStr.includes('90 CW')) rotationAngle = 90;
                             else if (orientationStr.includes('180')) rotationAngle = 180;
