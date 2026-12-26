@@ -8,7 +8,7 @@ import { deleteItemCache, shutdownExiftool } from './thumbnailUtils';
 import { ensureSchema } from './schema';
 import { publishLockSnapshot } from './lockSnapshot';
 import { LibraryIndexer, type Logger } from './scan';
-import { createWatcherRouter } from './watcherEvents';
+import { createWatcherRouter, isHiddenLibraryPath, isLibraryReadable } from './watcherEvents';
 import { createScanService, runCleanupSteps, safeEmit } from './scanLifecycle';
 import { resolveSseListenerLimit, resolveWatchPollInterval } from './sseStream';
 
@@ -99,6 +99,12 @@ export let folderCache: FolderCache = {
 };
 
 export function updateTagCache() {
+    // Fail closed: until lock metadata has loaded, which tags are private is unknown
+    if (folderCache.lastUpdated === 0) {
+        folderCache.allTags = [];
+        folderCache.tagCounts = {};
+        return;
+    }
     try {
         const rows = db.query("SELECT tags, folders FROM items WHERE COALESCE(isDeleted, 0) = 0").all() as { tags: string; folders: string }[];
         const lockedIds = folderCache.lockedFolderIds;
@@ -118,6 +124,9 @@ export function updateTagCache() {
         folderCache.tagCounts = counts;
         verboseLog(`Tag cache updated. Found ${folderCache.allTags.length} unique tags.`);
     } catch (err) {
+        // The previous list may include tags that are locked now
+        folderCache.allTags = [];
+        folderCache.tagCounts = {};
         reportError("Error updating tag cache:", err);
     }
 }
@@ -146,6 +155,8 @@ const indexer = new LibraryIndexer({
             reportError(`[SCAN] Library metadata.json folder structure is invalid (${result.reason}); keeping the previous lock state${folderCache.lastUpdated > 0 ? '' : ' (library stays not ready)'}.`);
             return false;
         }
+        // Refilter now: the scan's own tag update only runs once it finishes
+        updateTagCache();
         verboseLog("Loaded global metadata.json. Folders count:", folderCache.folders.length, "Tag Groups:", folderCache.tagsGroups.length);
         return true;
     },
@@ -233,7 +244,7 @@ export function initWatcher() {
 
     // Root metadata.json carries folder passwords/tag groups; images/ carries items and their originals
     watcher = chokidar.watch([imagesDir, path.join(libraryPath, "metadata.json")], {
-        ignored: /(^|[\/\\])\../,
+        ignored: (p) => isHiddenLibraryPath(libraryPath, p),
         persistent: true,
         ignoreInitial: true,
         usePolling: true,
@@ -255,6 +266,7 @@ const watcherRouter = createWatcherRouter({
     libraryPath,
     indexer,
     invalidateCache: deleteItemCache,
+    isLibraryAvailable: isLibraryReadable,
     logger: indexerLogger
 });
 

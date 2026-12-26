@@ -11,6 +11,7 @@ RUN bun install --frozen-lockfile
 # Copy source code
 COPY src ./src
 COPY scripts ./scripts
+COPY public ./public
 
 # Build the Astro project
 RUN bun run build

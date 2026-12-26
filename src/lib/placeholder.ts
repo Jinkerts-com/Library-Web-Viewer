@@ -11,7 +11,9 @@ export function getPlaceholderResponse() {
         status: 200,
         headers: {
             "Content-Type": "image/svg+xml",
-            "Cache-Control": "private, no-cache"
+            "Cache-Control": "private, no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"
         }
     });
 }

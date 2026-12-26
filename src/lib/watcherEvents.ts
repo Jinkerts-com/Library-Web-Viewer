@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import { itemIdFromDirName, type LibraryRefreshOutcome, type Logger, type MutationOutcome } from './scan';
 
@@ -12,7 +13,8 @@ import { itemIdFromDirName, type LibraryRefreshOutcome, type Logger, type Mutati
  * | <lib>/metadata.json add/change                | refreshLibraryMetadata (locks/tags snapshot); retry  |
  * | images/<id>.info/metadata.json add/change     | itemChanged (re-index + invalidate cache); retry     |
  * | images/<id>.info/<other file> add/change/unlink | invalidateCache(id) (original/thumbnail changed)   |
- * | images/<id>.info directory removed            | itemRemoved immediately (pending timers cancelled)   |
+ * | images/<id>.info directory removed            | itemRemoved immediately (pending timers cancelled);  |
+ * |                                               | ignored if the library itself is unreadable          |
  *
  * Retry never marks anything permanently failed: an unreadable item stays
  * flagged for the next scan by the indexer itself (last_scanned = 0).
@@ -39,6 +41,40 @@ export interface WatcherRouterDeps {
     debounceMs?: number;
     /** Delays before successive retries of an unreadable (partially written) file. */
     retryDelaysMs?: number[];
+    /**
+     * Whether the library itself is still there; checked before a removal is
+     * applied. Production passes `isLibraryReadable`; omitted, removals always apply.
+     */
+    isLibraryAvailable?: (libraryPath: string) => boolean;
+}
+
+/**
+ * True while `images/` and the root `metadata.json` are both readable. An
+ * unmounted or renamed library reports every item directory as removed, which
+ * must not be mistaken for the items having been deleted.
+ */
+export function isLibraryReadable(libraryPath: string): boolean {
+    try {
+        const imagesDir = path.join(libraryPath, 'images');
+        if (!fs.statSync(imagesDir).isDirectory()) return false;
+        fs.accessSync(imagesDir, fs.constants.R_OK);
+        fs.closeSync(fs.openSync(path.join(libraryPath, 'metadata.json'), 'r'));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Watcher ignore predicate: dot files and dot folders *inside* the library. Only
+ * the library-relative part is tested, so a `LIBRARY_PATH` below a dot folder is
+ * still watched.
+ */
+export function isHiddenLibraryPath(libraryPath: string, filePath: string): boolean {
+    const rel = path.relative(libraryPath, filePath);
+    // The library root, and anything outside it (its parents), is never "hidden"
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false;
+    return /(^|[\/\\])\../.test(rel);
 }
 
 export type WatcherEventKind = 'add' | 'change' | 'unlink';
@@ -63,6 +99,7 @@ export function createWatcherRouter(deps: WatcherRouterDeps) {
         verbose: (...a: any[]) => { try { deps.logger?.verbose?.(...a); } catch { } }
     };
     const libraryRoot = path.resolve(deps.libraryPath);
+    const isAvailable = deps.isLibraryAvailable ?? (() => true);
     const timerByKey = new Map<string, unknown>();
     let disposed = false;
 
@@ -166,6 +203,12 @@ export function createWatcherRouter(deps: WatcherRouterDeps) {
             const h = timerByKey.get(key);
             if (h !== undefined) { timers.clearTimeout(h); timerByKey.delete(key); }
             release(key); // an attempt still in flight for this item must not schedule anything
+        }
+        // Pending work is dropped either way; the row and cached media are only
+        // deleted while the library can still be read.
+        if (!isAvailable(libraryRoot)) {
+            log.error(`[WATCHER] Ignoring removal of ${id}: the library's images directory or metadata.json is not readable.`);
+            return;
         }
         void deps.indexer.itemRemoved(id).catch((error) => log.error(`[WATCHER] Removing ${id} failed:`, error));
     }

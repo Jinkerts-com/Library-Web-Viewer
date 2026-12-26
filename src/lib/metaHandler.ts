@@ -65,7 +65,10 @@ export function createMetaHandler<F extends MetaFolder>({ ensureLockState, getCa
             ready: cache.lastUpdated > 0
         }), {
             headers: {
-                "Content-Type": "application/json"
+                "Content-Type": "application/json",
+                // Depends on this client's unlock cookies
+                "Cache-Control": "private, no-store",
+                "Vary": "Cookie"
             }
         });
     };

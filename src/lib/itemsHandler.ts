@@ -36,7 +36,11 @@ export interface ItemsHandlerDeps {
 
 export const GENERIC_ERROR_MESSAGE = "Internal server error";
 
-const JSON_HEADERS = { "Content-Type": "application/json" };
+const JSON_HEADERS = {
+    "Content-Type": "application/json",
+    "Cache-Control": "private, no-store",
+    "Vary": "Cookie"
+};
 
 const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
@@ -184,10 +188,12 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
                 });
             }
 
-            // Filter by Search
+            // Filter by Search: escape LIKE metacharacters so literal % and _
+            // are matched as characters, not wildcards.
             if (search) {
-                const term = `%${search}%`;
-                whereClause += ` AND (name LIKE ? OR tags LIKE ? OR description LIKE ?)`;
+                const escaped = search.replace(/[\\%_]/g, c => `\\${c}`);
+                const term = `%${escaped}%`;
+                whereClause += ` AND (name LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')`;
                 params.push(term, term, term);
             }
 
@@ -218,8 +224,12 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
             const typeSel = typeFilter(facets.includedTypes, facets.excludedTypes);
             const itemsWhere = appendFilters(base, shapeSel, typeSel);
 
-            // Sort (keys map to fixed SQL expressions; never interpolate user input)
-            const sortExpr = sortExpressions[sortBy] ?? sortExpressions.modificationTime;
+            // Sort (keys map to fixed SQL expressions; never interpolate user input).
+            // Own-property check keeps prototype keys (constructor, toString, __proto__)
+            // from resolving to non-SQL values.
+            const sortExpr = Object.hasOwn(sortExpressions, sortBy)
+                ? sortExpressions[sortBy]
+                : sortExpressions.modificationTime;
             const safeOrder = sortOrder === "asc" ? "ASC" : "DESC";
 
             // Secondary key keeps ties in a stable order; the unique id last makes

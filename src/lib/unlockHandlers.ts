@@ -1,10 +1,10 @@
-import { safeEquals, unlockCookie, expireUnlockCookie, shouldUseSecureCookie } from './unlock';
+import { safeEquals, unlockCookie, expireUnlockCookie, getUnlockedFolderIds, shouldUseSecureCookie } from './unlock';
 import type { GuardContext, RequestGuard } from './requestSecurity';
 
 /**
  * POST /api/unlock and POST /api/lock. Response shapes are unchanged:
- *   unlock: 200 { success, unlockedIds } + Set-Cookie | 400 | 401 | 404
- *   lock:   200 { success, lockedIds }   + Set-Cookie | 400 | 404
+ *   unlock: 200 { success, unlockedIds } + Set-Cookie | 400 | 401 | 404 | 413
+ *   lock:   200 { success, lockedIds }   + Set-Cookie | 400 | 404 | 413
  * The guard (same-origin 403 / rate limit 429) runs before the body is read.
  */
 
@@ -19,8 +19,44 @@ export interface UnlockHandlerDeps<F extends FolderLike> {
     subtreeIds: (folder: F) => Iterable<string>;
 }
 
+export const MAX_BODY_BYTES = 64 * 1024;
+
 const json = (body: unknown, status: number, headers: Record<string, string> = {}) =>
-    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+    new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', Vary: 'Cookie', ...headers }
+    });
+
+const invalidRequest = () => json({ success: false, error: 'Invalid request' }, 400);
+const tooLarge = () => json({ success: false, error: 'Request too large' }, 413);
+
+/** The parsed JSON object, or the error response to send instead. */
+async function readJsonBody(request: Request): Promise<Record<string, unknown> | Response> {
+    // Content-Length is only a hint (absent or wrong), so the body is also counted while reading
+    if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) return tooLarge();
+    const type = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    if (type !== 'application/json') return invalidRequest();
+
+    try {
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        const reader = request.body?.getReader();
+        while (reader) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > MAX_BODY_BYTES) {
+                void reader.cancel().catch(() => { });
+                return tooLarge();
+            }
+            chunks.push(value);
+        }
+        const body: unknown = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+        return body !== null && typeof body === 'object' ? body as Record<string, unknown> : invalidRequest();
+    } catch {
+        return invalidRequest();
+    }
+}
 
 export function createUnlockHandler<F extends FolderLike>({ guard, findFolder, subtreeIds }: UnlockHandlerDeps<F>) {
     return async (ctx: GuardContext): Promise<Response> => {
@@ -28,12 +64,9 @@ export function createUnlockHandler<F extends FolderLike>({ guard, findFolder, s
         if (blocked) return blocked;
         const { request } = ctx;
 
-        let folderId: unknown, password: unknown;
-        try {
-            ({ folderId, password } = await request.json());
-        } catch (e) {
-            return json({ success: false, error: 'Invalid request' }, 400);
-        }
+        const body = await readJsonBody(request);
+        if (body instanceof Response) return body;
+        const { folderId, password } = body;
 
         if (typeof folderId !== 'string' || typeof password !== 'string' || !password) {
             return json({ success: false, error: 'Invalid request' }, 400);
@@ -69,12 +102,9 @@ export function createLockHandler<F extends FolderLike>({ guard, findFolder, sub
         if (blocked) return blocked;
         const { request } = ctx;
 
-        let folderId: unknown;
-        try {
-            ({ folderId } = await request.json());
-        } catch (e) {
-            return json({ success: false, error: 'Invalid request' }, 400);
-        }
+        const body = await readJsonBody(request);
+        if (body instanceof Response) return body;
+        const { folderId } = body;
 
         if (typeof folderId !== 'string') {
             return json({ success: false, error: 'Invalid request' }, 400);
@@ -88,8 +118,13 @@ export function createLockHandler<F extends FolderLike>({ guard, findFolder, sub
         // Re-locking covers the same subtree the unlock uncovered
         const lockedIds = Array.from(subtreeIds(folder));
 
-        return json({ success: true, lockedIds }, 200, {
-            'Set-Cookie': expireUnlockCookie(folderId, { secure: shouldUseSecureCookie(request) })
-        });
+        // Subfolders unlocked on their own hold their own cookies: expire those too
+        const held = getUnlockedFolderIds(request);
+        const secure = shouldUseSecureCookie(request);
+        const response = json({ success: true, lockedIds }, 200);
+        for (const id of new Set([folderId, ...lockedIds.filter(id => held.has(id))])) {
+            response.headers.append('Set-Cookie', expireUnlockCookie(id, { secure }));
+        }
+        return response;
     };
 }
