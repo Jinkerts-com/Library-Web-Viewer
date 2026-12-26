@@ -38,26 +38,102 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
     const lastPinchTime = useRef(0);
     const [sliderValue, setSliderValue] = useState(1);
 
-    // Reset zoom state on new image
+    const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle');
+    const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Reset zoom & copy state on new image
     useEffect(() => {
         zoomScale.current = 1;
         setSliderValue(1);
+        setCopyState('idle');
     }, [item?.id]);
+
+    useEffect(() => {
+        return () => {
+            if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        };
+    }, []);
+
+    const handleCopyItem = async () => {
+        if (!item || copyState === 'copying') return;
+        const scheduleReset = () => {
+            if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+            copyTimerRef.current = setTimeout(() => setCopyState('idle'), 1600);
+        };
+        setCopyState('copying');
+        try {
+            const isVid = (VIDEO_PLAY_EXTS as readonly string[]).includes(item.ext.toLowerCase());
+            const isAud = (AUDIO_PLAY_EXTS as readonly string[]).includes(item.ext.toLowerCase());
+            const srcUrl = isVid || isAud
+                ? originalUrl(item.id, item.name, item.ext)
+                : ((IMAGE_RENDER_EXTS as readonly string[]).includes(item.ext.toLowerCase())
+                    ? originalUrl(item.id, item.name, item.ext)
+                    : previewUrl(item.id));
+
+            if (!isVid && !isAud && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+                const res = await fetch(srcUrl);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const blob = await res.blob();
+                let pngBlob = blob;
+                if (blob.type !== 'image/png') {
+                    const bitmap = await createImageBitmap(blob);
+                    try {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = bitmap.width;
+                        canvas.height = bitmap.height;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) throw new Error('Canvas unavailable');
+                        ctx.drawImage(bitmap, 0, 0);
+                        pngBlob = await new Promise<Blob>((resolve, reject) => {
+                            canvas.toBlob(b => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png');
+                        });
+                    } finally {
+                        bitmap.close();
+                    }
+                }
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+                setCopyState('copied');
+                scheduleReset();
+                return;
+            }
+
+            if (navigator.clipboard?.writeText) {
+                const absUrl = new URL(originalUrl(item.id, item.name, item.ext), window.location.origin).href;
+                await navigator.clipboard.writeText(absUrl);
+                setCopyState('copied');
+                scheduleReset();
+                return;
+            }
+
+            throw new Error('Clipboard API unavailable');
+        } catch {
+            setCopyState('error');
+            scheduleReset();
+        }
+    };
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (!isOpen) return;
             if (e.key === 'Escape') onClose();
-            if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
             const target = e.target instanceof Element ? e.target : null;
             if (target?.closest('input, textarea, select, video, audio, [role="slider"], [contenteditable="true"]')) return;
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
+                const selection = window.getSelection?.()?.toString() ?? '';
+                if (!selection) {
+                    e.preventDefault();
+                    void handleCopyItem();
+                }
+                return;
+            }
+            if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
             if (e.key === 'ArrowRight' && hasNext) onNext();
             if (e.key === 'ArrowLeft' && hasPrev) onPrev();
         };
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, hasNext, hasPrev, onClose, onNext, onPrev]);
+    }, [isOpen, item, copyState, hasNext, hasPrev, onClose, onNext, onPrev]);
 
     // Focus management: move focus into the dialog on open, restore on close
     const modalRef = useRef<HTMLDivElement>(null);
@@ -203,6 +279,22 @@ export default function Modal({ item, nextItem, prevItem, isOpen, onClose, onNex
                 >
                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4"></path></svg>
                 </a>
+                <button
+                    type="button"
+                    className={`relative md:absolute md:top-4 md:right-52 bg-black/40 hover:bg-black/80 w-11 h-11 md:w-10 md:h-10 rounded-full flex items-center justify-center cursor-pointer z-50 transition-colors shadow-lg backdrop-blur-sm pointer-events-auto ${
+                        copyState === 'copied' ? 'text-green-400' : copyState === 'error' ? 'text-red-400' : 'text-white hover:text-blue-400'
+                    }`}
+                    onClick={(e) => { e.stopPropagation(); void handleCopyItem(); }}
+                    disabled={copyState === 'copying'}
+                    title={isVideo || isAudio ? 'Copy link (Ctrl+C)' : 'Copy image (Ctrl+C)'}
+                    aria-label={isVideo || isAudio ? 'Copy link' : 'Copy image'}
+                >
+                    {copyState === 'copied' ? (
+                        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                    ) : (
+                        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                    )}
+                </button>
                 <a
                     {...openOriginalLinkProps(item.id, item.name, item.ext)}
                     className="relative md:absolute md:top-4 md:right-40 text-white hover:text-blue-400 bg-black/40 hover:bg-black/80 w-11 h-11 md:w-10 md:h-10 rounded-full flex items-center justify-center cursor-pointer z-50 transition-colors shadow-lg backdrop-blur-sm pointer-events-auto"
