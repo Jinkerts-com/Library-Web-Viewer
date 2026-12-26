@@ -1,4 +1,5 @@
 import { atom, map } from 'nanostores';
+import { createSavedView, loadSavedViews, persistSavedViews, MAX_SAVED_VIEWS, type SavedView } from '../lib/savedViews';
 import { DEFAULT_THEME, THEME_STORAGE_KEY, type Theme } from '../lib/theme';
 import { clampZoom, getBrowserStorage, readSavedPreferences } from '../lib/preferences';
 import { ScanClient, type ScanUiState } from '../lib/scanClient';
@@ -49,6 +50,118 @@ export interface FilterState {
 }
 
 // State Atoms
+export const selectionModeStore = atom<boolean>(false);
+export const selectedIdsStore = atom<string[]>([]);
+export const lastSelectedIdStore = atom<string | null>(null);
+export const savedViewsStore = atom<SavedView[]>(loadSavedViews());
+
+export function clearSelection() {
+    selectedIdsStore.set([]);
+    lastSelectedIdStore.set(null);
+}
+
+export function toggleSelectionMode() {
+    selectionModeStore.set(!selectionModeStore.get());
+    if (!selectionModeStore.get()) clearSelection();
+}
+
+export function toggleSelectItem(id: string) {
+    const ids = selectedIdsStore.get();
+    selectedIdsStore.set(ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id]);
+    lastSelectedIdStore.set(id);
+}
+
+export function selectRange(orderedIds: string[], targetId: string) {
+    const anchor = lastSelectedIdStore.get();
+    const start = anchor === null ? -1 : orderedIds.indexOf(anchor);
+    const end = orderedIds.indexOf(targetId);
+    if (end < 0) return;
+    const range = start < 0 ? [targetId] : orderedIds.slice(Math.min(start, end), Math.max(start, end) + 1);
+    selectedIdsStore.set([...new Set([...selectedIdsStore.get(), ...range])]);
+    if (start < 0) lastSelectedIdStore.set(targetId);
+}
+
+export function selectAllLoaded(orderedIds: string[]) {
+    selectedIdsStore.set([...new Set(orderedIds)]);
+    lastSelectedIdStore.set(orderedIds.at(-1) ?? null);
+}
+
+function updateSavedViews(views: SavedView[]) {
+    savedViewsStore.set(views);
+    persistSavedViews(views);
+}
+
+export function saveCurrentView(name: string) {
+    const view = createSavedView(name, { ...filtersStore.get() });
+    updateSavedViews([view, ...savedViewsStore.get()].slice(0, MAX_SAVED_VIEWS));
+}
+
+const VALID_SORT_BY: ReadonlySet<SortBy> = new Set([
+    'btime', 'modificationTime', 'name', 'ext', 'size', 'dimensions', 'star', 'duration'
+]);
+const VALID_SPECIAL: ReadonlySet<NonNullable<FilterState['specialFilter']>> = new Set([
+    'uncategorized', 'untagged', 'random', 'trash'
+]);
+const VALID_STARS: ReadonlySet<NonNullable<FilterState['star']>> = new Set([
+    'unrated', '1+', '2+', '3+', '4+', '5'
+]);
+
+function stringArray(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    return value.filter((v): v is string => typeof v === 'string');
+}
+
+function sanitizeSavedFilters(raw: Record<string, unknown>): Partial<FilterState> {
+    const out: Partial<FilterState> = {};
+    if (raw.search === '' || typeof raw.search === 'string') out.search = raw.search;
+    if (raw.folderId === null || typeof raw.folderId === 'string') out.folderId = raw.folderId;
+    if (typeof raw.recursive === 'boolean') out.recursive = raw.recursive;
+    if (raw.specialFilter === null || (typeof raw.specialFilter === 'string' && VALID_SPECIAL.has(raw.specialFilter as NonNullable<FilterState['specialFilter']>))) {
+        out.specialFilter = raw.specialFilter as FilterState['specialFilter'];
+    }
+    const incTags = stringArray(raw.includedTags);
+    if (incTags) out.includedTags = incTags;
+    const excTags = stringArray(raw.excludedTags);
+    if (excTags) out.excludedTags = excTags;
+    if (raw.tagRule === 'all' || raw.tagRule === 'any') out.tagRule = raw.tagRule;
+    if (raw.color === null || typeof raw.color === 'string') out.color = raw.color;
+    if (typeof raw.colorAccuracy === 'number' && Number.isFinite(raw.colorAccuracy)) {
+        out.colorAccuracy = Math.min(100, Math.max(0, raw.colorAccuracy));
+    }
+    const incShapes = stringArray(raw.includedShapes);
+    if (incShapes) out.includedShapes = incShapes as ShapeKey[];
+    const excShapes = stringArray(raw.excludedShapes);
+    if (excShapes) out.excludedShapes = excShapes as ShapeKey[];
+    const incTypes = stringArray(raw.includedTypes);
+    if (incTypes) out.includedTypes = incTypes;
+    const excTypes = stringArray(raw.excludedTypes);
+    if (excTypes) out.excludedTypes = excTypes;
+    if (raw.star === null || (typeof raw.star === 'string' && VALID_STARS.has(raw.star as NonNullable<FilterState['star']>))) {
+        out.star = raw.star as FilterState['star'];
+    }
+    if (typeof raw.sortBy === 'string' && VALID_SORT_BY.has(raw.sortBy as SortBy)) {
+        out.sortBy = raw.sortBy as SortBy;
+    }
+    if (raw.sortOrder === 'asc' || raw.sortOrder === 'desc') out.sortOrder = raw.sortOrder;
+    if (raw.customRatio && typeof raw.customRatio === 'object') {
+        const { width, height } = raw.customRatio as { width?: unknown; height?: unknown };
+        if (typeof width === 'number' && Number.isInteger(width) && width >= 1 && width <= 10000
+            && typeof height === 'number' && Number.isInteger(height) && height >= 1 && height <= 10000) {
+            out.customRatio = { width, height };
+        }
+    }
+    return out;
+}
+
+export function applySavedView(view: SavedView) {
+    const safe = sanitizeSavedFilters(view.filters);
+    filtersStore.set({ ...filtersStore.get(), ...safe });
+}
+
+export function deleteSavedView(id: string) {
+    updateSavedViews(savedViewsStore.get().filter(view => view.id !== id));
+}
+
 export const foldersStore = atom<Folder[]>([]);
 export const tagsStore = atom<string[]>([]);
 export const tagCountsStore = atom<Record<string, number>>({});

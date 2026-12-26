@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '@nanostores/react';
 import {
     filtersStore,
+    selectionModeStore,
+    toggleSelectionMode,
     sidebarOpenStore,
     clearActiveFilters,
     toggleShape,
@@ -44,6 +46,7 @@ const ColorPaletteIcon = () => (
 
 
 export default function Header() {
+    const selectionMode = useStore(selectionModeStore);
     const filters = useStore(filtersStore);
     const layout = useStore(layoutStore);
     const zoom = useStore(zoomLevelStore);
@@ -194,6 +197,11 @@ export default function Header() {
                         ))}
                     </ol>
                 </nav>
+                <button type="button" aria-pressed={selectionMode} onClick={toggleSelectionMode}
+                    className={`shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${selectionMode
+                        ? 'bg-blue-600 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700'}`}>
+                    Select
+                </button>
             </div>
 
             {/* Zoom Slider */}
