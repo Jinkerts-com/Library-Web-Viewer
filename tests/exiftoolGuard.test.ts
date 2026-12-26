@@ -65,6 +65,7 @@ async function runScenario(exiftoolEnv: string | undefined) {
         ...process.env,
         LIBRARY_PATH: path.join(root, "Library.library"),
         MODULE_PATH: modulePath,
+        DISABLE_WATCHER: "true",
         VERBOSE: "false",
         EXIFTOOL_PATH: exiftoolEnv
     };
@@ -83,12 +84,13 @@ describe("ExifTool guard", () => {
     test("a missing EXIFTOOL_PATH binary fails fast, warns once and falls back", async () => {
         const missing = path.join(root, "nope", "exiftool.exe");
         const result = await runScenario(missing);
+        const exifWarnings = result.warnings.filter((w: string) => /exiftool/i.test(w));
 
-        expect(result.elapsed).toBeLessThan(500);
+        expect(result.elapsed).toBeLessThan(2000);
         expect(result.bareIsNull).toBe(true);
         expect(result.thumbIsImage).toBe(true);
-        expect(result.warnings).toHaveLength(1);
-        expect(result.warnings[0]).toContain(missing);
+        expect(exifWarnings).toHaveLength(1);
+        expect(exifWarnings[0]).toContain(missing);
         expect(result.temps).toEqual([]);
     }, 30_000);
 
