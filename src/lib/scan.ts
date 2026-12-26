@@ -298,7 +298,8 @@ export class LibraryIndexer {
      */
     private deleteItem(id: string): number {
         this.deps.invalidateCache(id);
-        return this.stmt("DELETE FROM items WHERE id = ?").run(id).changes;
+        // `changes` also counts rows written by the derived-index triggers (see schema.ts)
+        return this.stmt("DELETE FROM items WHERE id = ?").run(id).changes ? 1 : 0;
     }
 
     async scan(): Promise<ScanResult> {

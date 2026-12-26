@@ -49,6 +49,8 @@ function safeArray(column: string): string {
     return `CASE WHEN json_valid(${column}) THEN (CASE WHEN json_type(${column}) = 'array' THEN ${column} END) END`;
 }
 
+// Positive filters use the trigger-maintained item_tags/item_folders/items_fts
+// tables (see schema.ts). Lock exclusion deliberately reads the raw column.
 const SAFE_FOLDERS = safeArray('items.folders');
 const SAFE_TAGS = safeArray('items.tags');
 const SAFE_PALETTES = safeArray('items.palettes');
@@ -135,9 +137,9 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
 
             // Special Filters Logic
             if (specialFilter === 'uncategorized') {
-                whereClause += ` AND NOT EXISTS (SELECT 1 FROM json_each(${SAFE_FOLDERS}) WHERE type = 'text')`;
+                whereClause += ` AND NOT EXISTS (SELECT 1 FROM item_folders WHERE item_id = items.id)`;
             } else if (specialFilter === 'untagged') {
-                whereClause += ` AND NOT EXISTS (SELECT 1 FROM json_each(${SAFE_TAGS}) WHERE type = 'text')`;
+                whereClause += ` AND NOT EXISTS (SELECT 1 FROM item_tags WHERE item_id = items.id)`;
             }
 
             // Filter by Folder
@@ -154,7 +156,7 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
                     if (ids) {
                         if (ids.length) {
                             const placeholders = ids.map(() => '?').join(', ');
-                            whereClause += ` AND EXISTS (SELECT 1 FROM json_each(${SAFE_FOLDERS}) WHERE value IN (${placeholders}))`;
+                            whereClause += ` AND items.id IN (SELECT item_id FROM item_folders WHERE folder_id IN (${placeholders}))`;
                             params.push(...ids);
                         }
                     } else {
@@ -163,7 +165,7 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
                     }
                 } else {
                     // Flat - Only this folder
-                    whereClause += ` AND EXISTS (SELECT 1 FROM json_each(${SAFE_FOLDERS}) WHERE value = ?)`;
+                    whereClause += ` AND items.id IN (SELECT item_id FROM item_folders WHERE folder_id = ?)`;
                     params.push(folderId);
                 }
             }
@@ -179,7 +181,7 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
             // with at least one of them
             if (tag) {
                 const tags = tag.split(',');
-                const exists = `EXISTS (SELECT 1 FROM json_each(${SAFE_TAGS}) WHERE value = ?)`;
+                const exists = `items.id IN (SELECT item_id FROM item_tags WHERE tag = ?)`;
                 if (url.searchParams.get('tagRule') === 'any') {
                     whereClause += ` AND (${tags.map(() => exists).join(' OR ')})`;
                     params.push(...tags);
@@ -194,7 +196,7 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
             // Filter by Excluded Tags
             if (excludedTagsStr) {
                 excludedTagsStr.split(',').forEach(t => {
-                    whereClause += ` AND NOT EXISTS (SELECT 1 FROM json_each(${SAFE_TAGS}) WHERE value = ?)`;
+                    whereClause += ` AND NOT EXISTS (SELECT 1 FROM item_tags WHERE item_id = items.id AND tag = ?)`;
                     params.push(t);
                 });
             }
@@ -202,6 +204,12 @@ export function createItemsHandler(deps: ItemsHandlerDeps): APIRoute {
             // Filter by Search: escape LIKE metacharacters so literal % and _
             // are matched as characters, not wildcards.
             if (search) {
+                // The trigram index only narrows candidates (it needs 3+ characters);
+                // LIKE below stays the authority on what matches.
+                if ([...search].length >= 3 && !search.includes('\0')) {
+                    whereClause += ` AND items.id IN (SELECT item_id FROM items_fts WHERE items_fts MATCH ?)`;
+                    params.push(`"${search.replaceAll('"', '""')}"`);
+                }
                 const escaped = search.replace(/[\\%_]/g, c => `\\${c}`);
                 const term = `%${escaped}%`;
                 whereClause += ` AND (name LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')`;

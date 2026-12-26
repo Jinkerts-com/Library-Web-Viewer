@@ -2,6 +2,42 @@ import type { EventEmitter } from 'events';
 
 export const HEARTBEAT_MS = 15000;
 
+/** Default cap on concurrent /api/status/stream SSE connections. */
+export const DEFAULT_SSE_MAX_CONNECTIONS = 50;
+const MIN_SSE_MAX_CONNECTIONS = 1;
+const MAX_SSE_MAX_CONNECTIONS = 1000;
+
+/** SSE connection cap: default 50, clamped to 1..1000; invalid values fall back to the default. */
+export function resolveSseMaxConnections(raw: string | undefined): number {
+    const n = Number(raw);
+    if (raw === undefined || raw.trim() === '' || !Number.isInteger(n)) return DEFAULT_SSE_MAX_CONNECTIONS;
+    return Math.min(MAX_SSE_MAX_CONNECTIONS, Math.max(MIN_SSE_MAX_CONNECTIONS, n));
+}
+
+let activeSseConnections = 0;
+
+/** Number of currently open SSE connections tracked by this process. */
+export function getActiveSseConnectionCount(): number {
+    return activeSseConnections;
+}
+
+/**
+ * Acquires one SSE connection slot. Returns an idempotent release callback, or null when the
+ * configured cap is already reached. The caller must invoke release() on every exit path.
+ */
+export function tryAcquireSseConnection(
+    limit: number = resolveSseMaxConnections(process.env.SSE_MAX_CONNECTIONS)
+): (() => void) | null {
+    if (activeSseConnections >= limit) return null;
+    activeSseConnections++;
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        activeSseConnections = Math.max(0, activeSseConnections - 1);
+    };
+}
+
 /** Default per-event listener count at which Node warns about a possible leak (one listener per open stream). */
 export const DEFAULT_SSE_LISTENER_LIMIT = 100;
 const MIN_SSE_LISTENER_LIMIT = 10;
@@ -31,6 +67,8 @@ export interface StatusStreamOptions {
     getStatus: () => unknown;
     signal?: AbortSignal;
     heartbeatMs?: number;
+    /** Called exactly once when the stream closes, is cancelled, aborts, or errors. */
+    onClose?: () => void;
 }
 
 /**
@@ -39,8 +77,11 @@ export interface StatusStreamOptions {
  * and detaches the abort listener from the request signal.
  */
 export function createStatusStream(opts: StatusStreamOptions): ReadableStream<Uint8Array> {
-    const { emitter, getStatus, signal, heartbeatMs = HEARTBEAT_MS } = opts;
+    const { emitter, getStatus, signal, heartbeatMs = HEARTBEAT_MS, onClose } = opts;
     let cleanup: () => void = () => { };
+    const notifyClose = () => {
+        try { onClose?.(); } catch { /* release must never mask stream lifecycle */ }
+    };
 
     return new ReadableStream({
         start(controller) {
@@ -85,10 +126,12 @@ export function createStatusStream(opts: StatusStreamOptions): ReadableStream<Ui
                 emitter.removeListener('progress', listener);
                 emitter.removeListener('complete', listener);
                 signal?.removeEventListener('abort', cleanup);
+                notifyClose();
             };
 
             if (signal?.aborted) {
                 done = true;
+                notifyClose();
                 try { controller.close(); } catch { }
                 return;
             }
