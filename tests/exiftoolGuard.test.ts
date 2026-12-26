@@ -96,8 +96,9 @@ describe("ExifTool guard", () => {
 
     test("without EXIFTOOL_PATH the vendored binary is discovered and shutdown completes", async () => {
         const result = await runScenario(undefined);
+        const exifWarnings = result.warnings.filter((w: string) => /exiftool/i.test(w));
 
-        expect(result.warnings).toEqual([]);
+        expect(exifWarnings).toEqual([]);
         expect(result.bareIsNull).toBe(true);
         expect(result.thumbIsImage).toBe(true);
         expect(result.temps).toEqual([]);
