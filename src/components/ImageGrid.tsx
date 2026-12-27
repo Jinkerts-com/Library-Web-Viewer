@@ -4,7 +4,7 @@ import Modal from './Modal';
 import { selectionModeStore, selectedIdsStore, toggleSelectItem, selectRange, selectAllLoaded, clearSelection } from '../stores/libraryStore';
 import { useStore } from '@nanostores/react';
 import { findProtectedFolder } from '../lib/folderPaths';
-import { foldersStore, filtersStore, layoutStore, zoomLevelStore, lockedFoldersStore, unlockedFoldersStore, relevantTagsStore, relevantTagCountsStore, libraryReadyStore, gridRevisionStore, fetchMetadata, shapeCountsStore, typeCountsStore, type FilterState } from '../stores/libraryStore';
+import { foldersStore, filtersStore, layoutStore, zoomLevelStore, lockedFoldersStore, unlockedFoldersStore, relevantTagsStore, relevantTagCountsStore, libraryReadyStore, gridRevisionStore, scanStateStore, fetchMetadata, shapeCountsStore, typeCountsStore, type FilterState } from '../stores/libraryStore';
 import { parseUrlState, serializeUrlState, type UrlViewState } from '../lib/urlState';
 import { GridRequestController, facetContextKeys, resolveSelection } from '../lib/gridRequests';
 import type { GridState } from '../lib/gridRequests';
@@ -197,6 +197,8 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
 
     const protectedFolder = isLockedView ? findProtectedFolder(folders, filters.folderId) : null;
     const libraryReady = useStore(libraryReadyStore);
+    const scan = useStore(scanStateStore);
+    const isScanning = scan.phase === 'running' || scan.phase === 'requesting';
     const contextKey = `${[...unlockedFolders].sort().join(',')}|${String(libraryReady)}|${isLockedView}`;
     const contextKeyRef = useRef(contextKey);
     contextKeyRef.current = contextKey;
@@ -558,6 +560,27 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
 
     return (
         <div ref={containerRef} className="w-full min-h-full p-4">
+            {isScanning && !isLockedView && (
+                <div
+                    role="status"
+                    aria-live="polite"
+                    className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50/90 dark:bg-blue-950/60 px-4 py-3 text-sm text-blue-900 dark:text-blue-100 shadow-sm"
+                >
+                    <span className="h-4 w-4 shrink-0 rounded-full border-2 border-blue-400/40 border-t-blue-500 animate-spin" aria-hidden="true" />
+                    <div className="flex-1 min-w-0">
+                        <span className="font-semibold">
+                            {scan.phase === 'requesting'
+                                ? 'Starting library scan…'
+                                : scan.scannedCount > 0
+                                    ? `Indexing library… (${scan.scannedCount.toLocaleString()} items scanned so far)`
+                                    : 'Indexing library…'}
+                        </span>
+                        <span className="ml-2 text-blue-700/90 dark:text-blue-200/80">
+                            Not all items are visible yet — this view will refresh automatically when scanning finishes.
+                        </span>
+                    </div>
+                </div>
+            )}
             {selectedIds.length > 0 && !isLockedView && <BulkActions ids={selectedIds} orderedIds={orderedIds} />}
             {isLockedView ? (
                 <LockScreen key={protectedFolder?.id ?? filters.folderId} protectedFolder={protectedFolder} />
@@ -566,6 +589,16 @@ export default function ImageGrid({ initialLayout = 'masonry' }: ImageGridProps)
                     <h3 className="text-xl font-medium text-zinc-700 dark:text-zinc-300 mb-1">Couldn't load images</h3>
                     <p className="text-sm mb-4">{gridError.message}</p>
                     <button type="button" onClick={handleRetry} className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm hover:bg-blue-500">Retry</button>
+                </div>
+            ) : items.length === 0 && !loading && isScanning ? (
+                <div className="w-full h-[60vh] flex flex-col items-center justify-center text-center text-zinc-500 dark:text-zinc-400 px-4" role="status" aria-live="polite">
+                    <span className="h-10 w-10 mb-4 rounded-full border-4 border-blue-400/30 border-t-blue-500 animate-spin" aria-hidden="true" />
+                    <h3 className="text-xl font-medium text-zinc-700 dark:text-zinc-200 mb-1">
+                        {scan.scannedCount > 0
+                            ? `Scanning library… (${scan.scannedCount.toLocaleString()} items indexed)`
+                            : 'Scanning library…'}
+                    </h3>
+                    <p className="text-sm max-w-md">Your items are being indexed for the first time and will appear automatically once the scan completes.</p>
                 </div>
             ) : items.length === 0 && !loading ? (
                 <div className="w-full h-[60vh] flex flex-col items-center justify-center text-zinc-500">

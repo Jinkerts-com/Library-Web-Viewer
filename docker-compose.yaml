@@ -5,8 +5,8 @@ services:
     restart: unless-stopped
     ports:
       # Format is "HostPort:ContainerPort"
-      # Change the FIRST number to adjust the port exposed on your machine (e.g., "8080:4321")
-      - "4321:4321"
+      # Change the FIRST number to adjust the port exposed on your machine (e.g., "8080:4789")
+      - "4789:4789"
     environment:
       # Required: The path to your library folder IN THE CONTAINER
       - LIBRARY_PATH=/library
@@ -30,9 +30,9 @@ services:
       # - SSE_MAX_LISTENERS=100
     healthcheck:
       # Same probe as the image's HEALTHCHECK (the slim image has no curl/wget).
-      # Uses the container's HOST and PORT (defaults 0.0.0.0 / 4321); IPv6 hosts are bracketed.
+      # Uses the container's HOST and PORT (defaults 0.0.0.0 / 4789); IPv6 hosts are bracketed.
       # If you override PORT, set it in the container environment and match the port mapping.
-      test: ["CMD", "bun", "-e", "const h=process.env.HOST;const a=!h||h==='0.0.0.0'?'127.0.0.1':h==='::'?'[::1]':h.includes(':')&&h[0]!=='['?'['+h+']':h;fetch('http://'+a+':'+(process.env.PORT||4321)+'/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+      test: ["CMD", "bun", "-e", "const h=process.env.HOST;const a=!h||h==='0.0.0.0'?'127.0.0.1':h==='::'?'[::1]':h.includes(':')&&h[0]!=='['?'['+h+']':h;fetch('http://'+a+':'+(process.env.PORT||4789)+'/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

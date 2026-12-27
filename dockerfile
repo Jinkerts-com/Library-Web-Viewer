@@ -22,7 +22,7 @@ WORKDIR /app
 
 # Set production environment variables
 ENV HOST=0.0.0.0
-ENV PORT=4321
+ENV PORT=4789
 ENV NODE_ENV=production
 
 # Install production-only dependencies so dev/build tools are not shipped.
@@ -39,7 +39,7 @@ COPY --from=builder /app/src ./src
 RUN mkdir -p /app/db
 
 # Expose the application port
-EXPOSE 4321
+EXPOSE 4789
 
 # Persist the database directory
 VOLUME /app/db
@@ -49,7 +49,7 @@ VOLUME /app/db
 # Keep this command identical in docker-compose.yaml and README.md (tests/health.test.ts enforces parity).
 # Healthy = HTTP 200: library readable and database available. Scans do not make it unhealthy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["bun", "-e", "const h=process.env.HOST;const a=!h||h==='0.0.0.0'?'127.0.0.1':h==='::'?'[::1]':h.includes(':')&&h[0]!=='['?'['+h+']':h;fetch('http://'+a+':'+(process.env.PORT||4321)+'/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+  CMD ["bun", "-e", "const h=process.env.HOST;const a=!h||h==='0.0.0.0'?'127.0.0.1':h==='::'?'[::1]':h.includes(':')&&h[0]!=='['?'['+h+']':h;fetch('http://'+a+':'+(process.env.PORT||4789)+'/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
 
 # Automatically start the Node server using bun
 CMD ["bun", "run", "start"]

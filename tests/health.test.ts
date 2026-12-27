@@ -48,14 +48,14 @@ describe('healthcheck probe command', () => {
     });
 
     const cases: [string, Record<string, string>, string][] = [
-        ['unset HOST', {}, 'http://127.0.0.1:4321/api/health'],
+        ['unset HOST', {}, 'http://127.0.0.1:4789/api/health'],
         ['IPv4 wildcard', { HOST: '0.0.0.0', PORT: '8080' }, 'http://127.0.0.1:8080/api/health'],
-        ['IPv4 literal', { HOST: '192.168.1.50' }, 'http://192.168.1.50:4321/api/health'],
-        ['hostname', { HOST: 'library.local' }, 'http://library.local:4321/api/health'],
-        ['IPv6 wildcard', { HOST: '::' }, 'http://[::1]:4321/api/health'],
-        ['IPv6 loopback', { HOST: '::1' }, 'http://[::1]:4321/api/health'],
+        ['IPv4 literal', { HOST: '192.168.1.50' }, 'http://192.168.1.50:4789/api/health'],
+        ['hostname', { HOST: 'library.local' }, 'http://library.local:4789/api/health'],
+        ['IPv6 wildcard', { HOST: '::' }, 'http://[::1]:4789/api/health'],
+        ['IPv6 loopback', { HOST: '::1' }, 'http://[::1]:4789/api/health'],
         ['general IPv6 literal', { HOST: '2001:db8::1', PORT: '9000' }, 'http://[2001:db8::1]:9000/api/health'],
-        ['already-bracketed IPv6', { HOST: '[::1]' }, 'http://[::1]:4321/api/health']
+        ['already-bracketed IPv6', { HOST: '[::1]' }, 'http://[::1]:4789/api/health']
     ];
     for (const [name, env, expected] of cases) {
         test(`${name} -> ${expected}`, async () => {

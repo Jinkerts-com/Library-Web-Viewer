@@ -74,8 +74,8 @@ services:
     restart: unless-stopped
     ports:
       # Format is "HostPort:ContainerPort"
-      # Change the FIRST number to adjust the port exposed on your machine (e.g., "8080:4321")
-      - "4321:4321"
+      # Change the FIRST number to adjust the port exposed on your machine (e.g., "8080:4789")
+      - "4789:4789"
     environment:
       # Required: The path to your library folder IN THE CONTAINER
       - LIBRARY_PATH=/library
@@ -102,9 +102,9 @@ services:
       # - SSE_MAX_LISTENERS=100
     healthcheck:
       # Same probe as the image's HEALTHCHECK (the slim image has no curl/wget).
-      # Uses the container's HOST and PORT (defaults 0.0.0.0 / 4321); IPv6 hosts are bracketed.
+      # Uses the container's HOST and PORT (defaults 0.0.0.0 / 4789); IPv6 hosts are bracketed.
       # If you override PORT, set it in the container environment and match the port mapping.
-      test: ["CMD", "bun", "-e", "const h=process.env.HOST;const a=!h||h==='0.0.0.0'?'127.0.0.1':h==='::'?'[::1]':h.includes(':')&&h[0]!=='['?'['+h+']':h;fetch('http://'+a+':'+(process.env.PORT||4321)+'/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+      test: ["CMD", "bun", "-e", "const h=process.env.HOST;const a=!h||h==='0.0.0.0'?'127.0.0.1':h==='::'?'[::1]':h.includes(':')&&h[0]!=='['?'['+h+']':h;fetch('http://'+a+':'+(process.env.PORT||4789)+'/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -130,7 +130,7 @@ If you prefer standard `docker run` instead of compose, use this equivalent comm
 docker run -d \
   --name library-web-viewer \
   --restart unless-stopped \
-  -p 4321:4321 \
+  -p 4789:4789 \
   -e LIBRARY_PATH=/library \
   -v "/mnt/Media/NAMEOFLIBRARY:/library:ro" \
   -v ./library-db:/app/db \
@@ -186,7 +186,7 @@ In Docker, mount each library and use its path inside the container. Restart the
 
 Optional server settings (see `.env.example`):
 
-- `HOST` / `PORT`: bind address (default `0.0.0.0`) and port (default `4321`); the `--host` / `--port` flags override them. In Docker these are set to `0.0.0.0` / `4321` by the image; change the published port in `ports:` rather than `PORT`. The healthcheck already reads the container's own `PORT`, but it runs as a separate process whose environment launch flags such as `--port` cannot change, so if you override the port, set it via the container environment (`PORT`) and make the container-side port mapping match.
+- `HOST` / `PORT`: bind address (default `0.0.0.0`) and port (default `4789`); the `--host` / `--port` flags override them. In Docker these are set to `0.0.0.0` / `4789` by the image; change the published port in `ports:` rather than `PORT`. The healthcheck already reads the container's own `PORT`, but it runs as a separate process whose environment launch flags such as `--port` cannot change, so if you override the port, set it via the container environment (`PORT`) and make the container-side port mapping match.
 - `VIEWER_THEME=DARK|LIGHT`: initial viewer theme (case-insensitive; invalid or unset means dark). A theme already saved in the browser by the theme toggle overrides it. It is read per request, so restarting the server or container is enough (no rebuild). **Note:** the viewer previously defaulted to light for first-time visitors; the built-in default is now dark, so set `VIEWER_THEME=LIGHT` to keep the old look.
 - `VERBOSE=true`: verbose logging (the `setup`, `update` and `rebuild` scripts enable it themselves).
 - `ALLOWED_HOSTS`: comma-separated hostnames accepted in the `Host` header, providing DNS rebinding protection. Unset or empty allows any host (the default for self-hosted LAN use). Enforced by the production server (`bun run start` and the Docker image) and passed to the dev server as Vite's `allowedHosts`; requests with other hostnames get HTTP `403`. `/api/health` is exempt so Docker healthchecks still work when the allowlist rejects other hostnames. See Request protection below.

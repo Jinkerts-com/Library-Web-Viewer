@@ -15,7 +15,7 @@ export interface CliArgs {
 }
 
 export const DEFAULT_HOST = '127.0.0.1';
-export const DEFAULT_PORT = 4321;
+export const DEFAULT_PORT = 4789;
 
 const COMMANDS: readonly CliCommand[] = [
     'serve',
@@ -42,7 +42,7 @@ Options:
   -l, --library <path> Path to an Eagle .library folder (auto-isolates its db/)
   --data-dir <path>    Directory holding .env and db/ (also LWV_HOME)
   --host <host>        Address to bind to (default 127.0.0.1, or HOST)
-  --port <port>        Port to listen on (default 4321, or PORT)
+  --port <port>        Port to listen on (default 4789, or PORT)
   -h, --help           Show this help message
 `;
 

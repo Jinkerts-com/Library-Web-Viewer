@@ -8,7 +8,7 @@ for (let i = 0; i < args.length; i++) {
 
 Options:
   --host, --hostname  Address to bind to. Defaults to HOST or 0.0.0.0.
-  --port              Port to listen on. Defaults to PORT or 4321.
+  --port              Port to listen on. Defaults to PORT or 4789.
 
 Examples:
   bun run start
@@ -55,7 +55,7 @@ Examples:
 }
 
 process.env.HOST ||= '0.0.0.0';
-process.env.PORT ||= '4321';
+process.env.PORT ||= '4789';
 
 await import('../dist/server/entry.mjs');
 
