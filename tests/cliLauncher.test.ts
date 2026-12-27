@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { DEFAULT_HOST, DEFAULT_PORT, parseCliArgs } from '../scripts/cli';
 
 describe('parseCliArgs', () => {
-    test('defaults to serve on 127.0.0.1:4321', () => {
+    test('defaults to serve on 127.0.0.1:4789', () => {
         expect(parseCliArgs([])).toEqual({
             command: 'serve',
             host: '127.0.0.1',
-            port: 4321,
+            port: 4789,
             dataDir: undefined,
             help: false,
         });

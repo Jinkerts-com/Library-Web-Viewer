@@ -25,6 +25,10 @@ import {
     toggleTheme,
     toggleRecursive,
     fetchMetadata,
+    fetchLibraries,
+    switchLibrary,
+    librariesStore,
+    activeLibraryIdStore,
     metaErrorStore,
     scanStateStore,
     attachScanMonitor,
@@ -237,6 +241,10 @@ function SavedViews() {
 }
 
 export default function Sidebar() {
+    const libraries = useStore(librariesStore);
+    const activeLibraryId = useStore(activeLibraryIdStore);
+    const [switching, setSwitching] = useState(false);
+    const [libraryError, setLibraryError] = useState<string | null>(null);
     const folders = useStore(foldersStore);
     const filters = useStore(filtersStore);
     const isOpen = useStore(sidebarOpenStore);
@@ -258,6 +266,7 @@ export default function Sidebar() {
     // Initial Data Fetch
     React.useEffect(() => {
         fetchMetadata();
+        fetchLibraries().catch(() => setLibraryError('Could not load libraries.'));
     }, []);
 
     return (
@@ -272,7 +281,33 @@ export default function Sidebar() {
                     <span className="font-bold text-lg text-zinc-800 dark:text-zinc-100 tracking-tight">Library Viewer</span>
                     <button type="button" className="ml-auto md:hidden p-2 text-xl" aria-label="Close sidebar" onClick={() => setSidebarOpen(false)}>×</button>
                 </div>
+                {libraries.length > 1 && (
+                    <div className="px-4 pb-2">
+                        <select
+                            aria-label="Select library"
+                            value={activeLibraryId ?? ''}
+                            disabled={switching}
+                            onChange={async e => {
+                                setSwitching(true);
+                                setLibraryError(null);
+                                try {
+                                    await switchLibrary(e.target.value);
+                                } catch {
+                                    setLibraryError('Could not switch libraries. Try again.');
+                                } finally {
+                                    setSwitching(false);
+                                }
+                            }}
+                            className="w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-sm text-zinc-800 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                        >
+                            {libraries.map(library => (
+                                <option key={library.id} value={library.id}>{library.name}</option>
+                            ))}
+                        </select>
+                    </div>
+                )}
                 <div aria-live="polite">
+                    {libraryError && <p className="px-4 py-2 text-xs">{libraryError}</p>}
                     {metaError && <div className="flex items-center gap-2 px-4 py-2 text-xs">
                         {metaError}
                         <button type="button" className="underline" onClick={() => void fetchMetadata()}>Retry</button>

@@ -1,10 +1,13 @@
-import { generateThumbnail, cachedMediaMtime } from '../../../lib/thumbnailUtils';
+import type { APIRoute } from 'astro';
+import { getLibraryContext } from '../../../lib/libraryRegistry';
 import { createThumbnailHandler } from '../../../lib/mediaHandlers';
-import { productionAccessDeps, ensureLockState } from '../../../lib/mediaAccess';
 
-export const GET = createThumbnailHandler({
-    access: productionAccessDeps,
-    prepare: ensureLockState,
-    generateThumbnail,
-    lastModified: (id) => cachedMediaMtime('thumbnail', id)
-});
+export const GET: APIRoute = async (context) => {
+    const library = await getLibraryContext(context.request);
+    return createThumbnailHandler({
+        access: library.access,
+        prepare: library.ensureLockState,
+        generateThumbnail: library.generateThumbnail,
+        lastModified: (id) => library.cachedMediaMtime('thumbnail', id)
+    })(context);
+};

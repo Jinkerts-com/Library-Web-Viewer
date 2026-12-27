@@ -234,6 +234,41 @@ export const toggleTheme = () => {
 
 // Actions
 export const metaErrorStore = atom<string | null>(null);
+export interface PublicLibrary {
+    id: string;
+    name: string;
+}
+
+export const librariesStore = atom<PublicLibrary[]>([]);
+export const activeLibraryIdStore = atom<string | null>(null);
+let librariesGeneration = 0;
+
+export async function fetchLibraries() {
+    const generation = ++librariesGeneration;
+    const res = await fetch('/api/libraries');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (generation !== librariesGeneration) return;
+    activeLibraryIdStore.set(data.activeLibraryId ?? data.activeId ?? null);
+    librariesStore.set(data.libraries);
+}
+
+export async function switchLibrary(libraryId: string) {
+    const res = await fetch('/api/libraries/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ libraryId }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    ++librariesGeneration;
+    activeLibraryIdStore.set(libraryId);
+    getScanClient().reconnect();
+    clearSelection();
+    clearFilters();
+    bumpGridRevision();
+    await fetchMetadata();
+}
+
 let metadataGeneration = 0;
 export async function fetchMetadata() {
     const generation = ++metadataGeneration;
